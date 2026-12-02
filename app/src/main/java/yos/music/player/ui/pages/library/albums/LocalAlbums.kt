@@ -49,7 +49,6 @@ fun LocalAlbums(
     Column(
         Modifier
             .fillMaxSize()
-        /*.statusBarsPadding()*/
     ) {
         val albumsList = remember("LocalAlbums_albumsList") {
             MusicLibrary.albums
@@ -169,17 +168,12 @@ private fun LazyGridItemScope.AlbumItems(
                 onClick = onClick
             )
     ) {
-        /*with(sharedTransitionScope) {*/
         ShadowImage(
             dataLambda = { songs.getOrNull(0)?.thumb },
             contentDescription = "Album",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 5.dp)
-            /*.sharedElement(
-                sharedTransitionScope.rememberSharedContentState(key = "image-$albumName"),
-                animatedVisibilityScope = animatedContentScope
-            )*/,
+                .padding(bottom = 5.dp),
             shadowAlpha = 0f,
             cornerRadius = 7.dp,
             imageQuality = ImageQuality.HIGH
@@ -191,12 +185,7 @@ private fun LazyGridItemScope.AlbumItems(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .alpha(0.9f)
-            /*.sharedElement(
-                sharedTransitionScope.rememberSharedContentState(key = "album_name-$albumName"),
-                animatedVisibilityScope = animatedContentScope
-            )*/
         )
-        /*}*/
 
         Text(
             text = stringResource(id = R.string.page_library_album_desc, songs.size),

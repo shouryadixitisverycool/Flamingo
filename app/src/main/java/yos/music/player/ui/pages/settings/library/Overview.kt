@@ -155,17 +155,6 @@ private fun LazyItemScope.FolderItem(folder: Folder, itemClick: () -> Unit) {
             val scope = rememberCoroutineScope()
             val context = LocalContext.current
 
-            /*Switch(checkedLambda = { !hideFolders.any { it == folder.path } }, onValueChange = {
-                scope.launch(Dispatchers.IO) {
-                    Vibrator.click(context)
-                    if (it) {
-                        MusicLibrary.unHideFolder(folder)
-                    } else {
-                        MusicLibrary.hideFolder(folder)
-                    }
-                }
-            }, switchHeight = 24.dp, switchWidth = 46.dp)*/
-
             CupertinoSwitch(checked = !hideFolders.any { it == folder.path }, onCheckedChange = {
                 scope.launch(Dispatchers.IO) {
                     Vibrator.click(context)

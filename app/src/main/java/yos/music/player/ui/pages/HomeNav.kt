@@ -13,12 +13,6 @@ import yos.music.player.data.models.ImageViewModel
 import yos.music.player.ui.pages.library.Library
 import yos.music.player.ui.widgets.basic.YosWrapper
 
-/*@Stable
-object HomePage {
-    const val Home = "主页"
-    const val Library = "资料库"
-}*/
-
 @Composable
 fun HomeNav(
     navController: NavController,
@@ -33,17 +27,6 @@ fun HomeNav(
         val stats = context.getString(R.string.page_stats_title)
 
         //val pagerState = rememberPagerState(pageCount = { 2 })
-        /*val nowPageIndex = when (nowPage.value) {
-            home -> 0
-            library -> 1
-            else -> 0
-        }
-
-        YosWrapper {
-            LaunchedEffect(nowPageIndex) {
-                pagerState.animateScrollToPage(nowPageIndex)
-            }
-        }*/
 
         YosWrapper {
             LaunchedEffect(pagerState) {

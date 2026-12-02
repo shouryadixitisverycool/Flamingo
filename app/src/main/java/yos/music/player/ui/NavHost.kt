@@ -4,16 +4,6 @@ import androidx.compose.runtime.Stable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 
-/*object UI {
-    const val HomePage = "HomePage"
-
-    const val Settings = "Settings"
-
-    object Settings {
-        const val LyricGetter = "LyricGetter"
-    }
-}*/
-
 @Stable
 interface UI {
     companion object {

@@ -221,14 +221,6 @@ fun YosLyricView(
                 focusedLyricIndices.value.firstOrNull() ?: currentLyricIndex.intValue
             }
         }
-        /*val noAnimateItems by remember {
-            derivedStateOf { scrollState.layoutInfo.totalItemsCount - scrollState.layoutInfo.visibleItemsInfo.size - 1 }
-        }
-        val showAnimate by remember {
-            derivedStateOf {
-                currentLyricIndex in scrollState.layoutInfo.visibleItemsInfo.map { it.index - 1 } && currentLyricIndex > 0 && currentLyricIndex < noAnimateItems
-            }
-        }*/
         val blankSpacer: (LazyListScope.() -> Unit) = {
             item {
                 Box(
@@ -242,23 +234,6 @@ fun YosLyricView(
         val enableLyricScroll = remember("YosLyricView_enableLyricScroll") {
             mutableStateOf(true)
         }
-        /*val lastClickTime = rememberSaveable(key = "YosLyricView_lastClickTime") {
-            mutableLongStateOf(0L)
-        }*/
-
-        /*YosWrapper {
-            LaunchedEffect(enableLyricScroll.value, lastClickTime.longValue) {
-                if (!enableLyricScroll.value) {
-                    val time = 1500L
-                    delay(time)
-                    withContext(Dispatchers.Main) {
-                        if (TimeUtils.getNowMills() - lastClickTime.longValue >= time) {
-                            enableLyricScroll.value = true
-                        }
-                    }
-                }
-            }
-        }*/
 
         val height = rememberSaveable(key = "YosLyricView_height") { mutableIntStateOf(0) }
 
@@ -346,67 +321,6 @@ fun YosLyricView(
                 modifier =
                 modifier
                     .fillMaxSize()
-                    /*.drawWithCache {
-                        onDrawWithContent {
-                            val colors = if (weightLambda()) {
-                                listOf(
-                                    Color.Transparent,
-                                    Color(0x59000000),
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color(0x59000000),
-                                    Color(0x21000000),
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Transparent
-                                )
-                            } else {
-                                listOf(
-                                    Color.Transparent,
-                                    Color(0x59000000),
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color.Black,
-                                    Color(0x59000000),
-                                    Color(0x3F000000),
-                                    Color(0x21000000),
-                                )
-                            }
-
-                            drawContent()
-
-                            drawRect(
-                                brush = Brush.verticalGradient(colors),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
-                    }*/
-                    /*.scrollable(state = rememberScrollableState {
-                        enableLyricScroll.value = false
-                        lastClickTime.longValue =
-                            TimeUtils.getNowMills()
-                        it
-                    }, orientation = Orientation.Vertical)*/
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }) {
@@ -541,17 +455,7 @@ fun YosLyricView(
 
                             //val nowFirst = remember(index) { derivedStateOf { scrollState.firstVisibleItemIndex } }
 
-                            /*val space = 16.dp*/ /*remember(index) {
-                                    derivedStateOf {
-                                        if (lines.isNotEmpty() && isCurrent.value) 5.dp else
-                                    }
-                                }*/
-
                             //val visibleItems = remember(index) { derivedStateOf { scrollState.layoutInfo.visibleItemsInfo } }
-
-                            /*val nowVisible = remember(visibleItems) {
-                        visibleItems.value.size
-                    }*/
 
                             //val targetItem = visibleItems.value.find { it.index == currentLyricIndex.intValue /** 2*/ + 1 }
 
@@ -632,11 +536,6 @@ fun YosLyricView(
             LaunchedEffect(focusedLyricAnchorIndex.value, translationLambda()) {
                 try {
                     if (enableLyricScroll.value) {
-                        /*visibleItems = scrollState.layoutInfo.visibleItemsInfo
-                        targetItem =
-                            visibleItems.find { it.index == currentLyricIndex.intValue */
-                        /** 2*/
-                        /** 2*//* + 1 }*/
                         if (
                             try {
                                 if (focusedLyricAnchorIndex.value - 1 < 0) false
@@ -657,25 +556,13 @@ fun YosLyricView(
                         }
 
                         if (targetItem.value != null /*|| lifecycleState.value.isAtLeast(Lifecycle.State.RESUMED)*/) {
-                            /*currentOffset.value = targetItem.value?.offset?:targetOffset.toInt()
-                            scrollDistance.value = currentOffset - targetOffset*/
                             scrollState.animateScrollBy(
                                 scrollDistance.value,
-                                /*animationSpec = tween(
-                                    durationMillis = abs(0.5 * currentOffset).toInt().coerceAtLeast(540)
-                                        .coerceAtMost(1200),
-                                    delayMillis = 0,
-                                    easing = yosEasing
-                                )*/
                                 animationSpec = tween(
                                     durationMillis = 550,
                                     //delayMillis = 15,
                                     easing = yosEasing
                                 )
-                                /*spring(
-                                    stiffness = 105F,
-                                    dampingRatio = 1f*//* 1f*//*
-                                )*/
                             )
                         } else {
                             scrollState.animateScrollToItem(
@@ -692,31 +579,9 @@ fun YosLyricView(
             }
         }
 
-        /*YosWrapper {
-            LaunchedEffect(Unit) {
-                while (true) {
-                    val liveTime = liveTimeLambda()
-                    val nextIndex = lrcEntries.indexOfFirst { line ->
-                        line.first().first > liveTime
-                    }
-
-                    if (nextIndex != -1 && nextIndex - 1 != currentLyricIndex.intValue) {
-                        currentLyricIndex.intValue = nextIndex - 1
-                    } else if (nextIndex == -1 && currentLyricIndex.intValue != lrcEntries.size - 1) {
-                        currentLyricIndex.intValue = lrcEntries.size - 1
-                    }
-
-                    delay(100)
-                }
-            }
-        }*/
-
         YosWrapper {
             //val lifecycleState = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
             LaunchedEffect(Unit) {
-                /*if (!lifecycleState.value.isAtLeast(Lifecycle.State.RESUMED)) {
-                    return@LaunchedEffect
-                }*/
                 try {
                     if (currentLyricIndex.intValue != -1) {
                         return@LaunchedEffect
@@ -747,12 +612,6 @@ fun YosLyricView(
     }
 }
 
-/*@Composable
-fun Dp.toPx(): Float {
-    val density = LocalDensity.current
-    return this.value * density.density
-}*/
-
 @Composable
 fun Float.toDp(): Dp {
     val density = LocalDensity.current
@@ -769,18 +628,6 @@ private fun LazyItemScope.Line(
     draw: CacheDrawScope.(Constraints, TextLayoutResult) -> DrawResult
 ) =
     YosWrapper {
-        /*val styledString = remember(style, lines) {
-            buildAnnotatedString {
-                lines.forEachIndexed { _, char ->
-                    if (char.second.isNotEmpty()) {
-                        withStyle(style.toSpanStyle()) {
-                            append(char.second)
-                        }
-                    }
-                }
-            }
-        }*/
-
         val styledString = remember(style, lines) {
             buildString {
                 lines.forEach { char ->
@@ -838,89 +685,9 @@ private fun LazyItemScope.Line(
                 layout(placeable.width, placeable.height) {
                     placeable.place(0, 0)
                 }
-
-                /*layout(placeable.width, placeable.height) {
-                    placeable.placeRelative(0, 0)
-                }*/
             }
         }
     }
-
-/*@Composable
-private fun LazyItemScope.Line(
-    lines: List<Pair<Float, String>>,
-    style: TextStyle,
-    measurer: TextMeasurer,
-    modifier: Modifier,
-    viewAlign: Alignment.Horizontal,
-    draw: CacheDrawScope.(Constraints, TextLayoutResult) -> DrawResult
-) =
-    YosWrapper {
-        val styledString = remember(style, lines) {
-            buildString {
-                lines.forEach { char ->
-                    if (char.second.isNotEmpty()) {
-                        append(char.second)
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = modifier,
-            horizontalAlignment = viewAlign
-        ) {
-            Layout(
-                content = {
-                    Spacer(
-                        Modifier
-                            .fillMaxSize()
-                            .drawWithCache {
-                                val constraints = Constraints(
-                                    minWidth = 0,
-                                    maxWidth = size.width.toInt()
-                                )
-                                val measureResult = measurer.measure(
-                                    text = styledString,
-                                    style = style,
-                                    constraints = constraints
-                                )
-                                draw(constraints, measureResult)
-                            }
-                    )
-                }
-            ) { measurables, constraints ->
-
-                val measureResult = measurer.measure(
-                    text = styledString,
-                    style = style,
-                    constraints = Constraints(
-                        minWidth = 0,
-                        maxWidth = constraints.maxWidth
-                    )
-                )
-
-                // 确保高度计算正确，包含所有文本行
-                val height = measureResult.size.height
-
-                val width = runCatching {
-                    (0 until measureResult.lineCount).maxOf {
-                        measureResult.getBoundingBox(
-                            measureResult.getLineEnd(it, visibleEnd = true) - 1
-                        ).right
-                    }
-                }.getOrDefault(constraints.maxWidth.toFloat()).roundToInt()
-
-                val placeable = measurables.first().measure(
-                    Constraints.fixed(width, height)
-                )
-
-                layout(width, height) {
-                    placeable.placeRelative(0, 0)
-                }
-            }
-        }
-    }*/
 
 val easing: Easing = EaseInOutQuad
 
@@ -1004,12 +771,6 @@ fun LazyItemScope.LyricItem(
                     0.5f
                 )
 
-            /*val otherSideThisLine = remember(mainLyric) {
-                mainLyric.last().second.endsWith(":") || mainLyric.last().second.endsWith(
-                    "："
-                )
-            }*/
-
             val tweenSpecWithDelay: AnimationSpec<Float> = remember(mainLyric) {
                 TweenSpec(
                     durationMillis = 270,
@@ -1026,12 +787,6 @@ fun LazyItemScope.LyricItem(
                 targetValue = if (isCurrentLambda()) 1.005f else 1f,
                 animationSpec = if (isCurrentLambda()) tweenSpecWithDelay else tweenSpecWithoutDelay
             )
-
-            /*val blurValue = remember(mainLyric) {
-                derivedStateOf {
-                    if (blur() == 0f || !showBlur) 0f else blur()
-                }
-            }*/
 
             val cardPadding = if (otherSide) {
                 Modifier.padding(start = 28.dp)
@@ -1273,37 +1028,6 @@ fun LazyItemScope.LyricItem(
 
                                         mainLyric.fastForEachIndexed { wordIndex, word ->
 
-                                            // 旧的逐字处理逻辑
-                                            /*val process = processWords(word.second)
-
-                                    process.fastForEach { word ->
-
-                                        // 非逐字转移到上面处理
-                                        *//*if (isNotOneByOne.value) {
-                                                word.split("").fastForEach { charWord ->
-                                                    wordsToDraw += DrawWord(
-                                                        time = word.first,
-                                                        word = charWord,
-                                                        layout = measurer.measure(
-                                                            text = charWord,
-                                                            style = MainTextStyle,
-                                                            constraints = measureResult.layoutInput.constraints,
-                                                            layoutDirection = if (viewAlign.value == Alignment.End) LayoutDirection.Rtl else LayoutDirection.Ltr
-                                                        ),
-                                                        topLeft = measureResult.getBoundingBox(sum.coerceAtMost(
-                                                            mainLyric.sumOf { it.second.length } - 1).coerceAtLeast(0)).topLeft,
-                                                        brush = { _, _ ->
-                                                               focusedSolidBrush
-                                                        }
-                                                    ).also {
-                                                        sum += charWord.length
-                                                    }
-                                                }
-
-                                                return@fastForEach
-                                            }*//*
-                                        }*/
-
                                             //println(word.second + "：" + sum.coerceAtMost(mainLyric.sumOf { it.second.length } - 1).coerceAtLeast(0) + "，共 "+ mainLyric.sumOf { it.second.length })
 
                                             // 新逻辑
@@ -1530,17 +1254,6 @@ fun CountdownAnimation(progress: () -> Float, colorLambda: () -> Color) {
             modifier = Modifier.padding(horizontal = 5.dp)
         ) {
             for (i in 1..3) {
-                /*val alpha = animateFloatAsState(
-                    targetValue = if (progress() >= i / 4f) min(
-                        1f,
-                        (progress() - (i - 1) / 4f) * 4
-                    ) else 0f,
-                    animationSpec = tween(
-                        if (progress() > 0) (progress() * 1200).toInt() else 1200,
-                        easing = LinearEasing
-                    )
-                )*/
-
                 val average = 1f / 3f
                 val beforePadding = (i-1) * average
                 val thisPercent = (progress() - beforePadding)  / ((i * average) - beforePadding)
@@ -1588,17 +1301,6 @@ val MainTextStyle = TextStyle(
     )
 )
 
-/*val BackgroundTextStyle = TextStyle(
-    fontSize = 34.sp,
-    lineHeight = 42.sp,
-    fontWeight = FontWeight.Bold
-).copy(
-    lineHeightStyle = LineHeightStyle(
-        alignment = LineHeightStyle.Alignment.Center,
-        trim = LineHeightStyle.Trim.None
-    )
-)*/
-
 @Stable
 private data class DrawWord(
     val time: Float,
@@ -1608,24 +1310,3 @@ private data class DrawWord(
     val brush: (px: Float, percent: Float) -> Brush,
     val percent: () -> Float
 )
-
-/*
-fun processWords(input: String): List<String> {
-    val result = mutableListOf<String>()
-    var word = ""
-    for (char in input) {
-        if (char == ' ') {
-            if (word.isNotEmpty()) {
-                result.add(word)
-                word = ""
-            }
-            result.add(" ")
-        } else {
-            word += char
-        }
-    }
-    if (word.isNotEmpty()) {
-        result.add(word)
-    }
-    return result
-}*/

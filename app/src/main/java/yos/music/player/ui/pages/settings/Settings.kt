@@ -177,10 +177,6 @@ fun Settings(navController: NavController) =
                         }
                     }
                 }
-
-                /*item("blank") {
-                    Spacer(modifier = Modifier.height(15.dp))
-                }*/
             })
     }
 

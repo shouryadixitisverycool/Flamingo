@@ -69,7 +69,6 @@ fun LocalArtists(navController: NavController) {
     Column(
         Modifier
             .fillMaxSize()
-        /*.statusBarsPadding()*/
     ) {
         val artistsList = ArtistLibrary.sortedArtists(MusicLibrary.artists)
 

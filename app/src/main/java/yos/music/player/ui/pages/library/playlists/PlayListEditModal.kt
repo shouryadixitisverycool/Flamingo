@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -584,15 +583,6 @@ private fun CarouselSlot(
             )
         }
     }
-}
-
-/**
- * Edit-modal alias for the shared playlist cover collage. See
- * [PlayListAutoCover] for the layout matrix and fallbacks.
- */
-@Composable
-private fun AutoCollage(resolvedSongs: List<YosMediaItem>) {
-    PlayListAutoCover(songs = resolvedSongs)
 }
 
 @Composable
