@@ -87,8 +87,11 @@ android {
 
     // Only package the languages the app is translated into. Library
     // translations for other locales were most of resources.arsc.
+    // Add new values-<locale> folders here too, or the build drops them.
+    // zh-rHK keeps Hong Kong library strings, which don't fall back to
+    // zh-rTW on API 23.
     androidResources {
-        localeFilters += ["en", "ja", "zh-rCN", "zh-rTW"]
+        localeFilters += ["en", "ja", "zh-rCN", "zh-rTW", "zh-rHK"]
     }
 
     packagingOptions {
