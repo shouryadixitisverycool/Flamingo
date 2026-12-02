@@ -85,6 +85,12 @@ android {
         compose true
     }
 
+    // Only package the languages the app is translated into. Library
+    // translations for other locales were most of resources.arsc.
+    androidResources {
+        localeFilters += ["en", "ja", "zh-rCN", "zh-rTW"]
+    }
+
     packagingOptions {
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
