@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -656,27 +655,6 @@ private fun AlbumSortSheet(
                     },
                 ),
             ),
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AlbumAddToPlaylistSheet(
-    isOpen: MutableState<Boolean>,
-    albumName: String,
-    songs: List<YosMediaItem>,
-) {
-    if (!isOpen.value) return
-
-    YosBottomSheetDialog(
-        blurred = true,
-        onDismissRequest = { isOpen.value = false },
-    ) {
-        AlbumAddToPlaylistContent(
-            albumName = albumName,
-            songs = songs,
-            onDone = { isOpen.value = false },
         )
     }
 }

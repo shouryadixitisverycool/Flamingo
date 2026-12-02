@@ -963,11 +963,6 @@ class YosPlaybackService : MediaSessionService() {
     private val shuffleMode = "shuffle_mode"
     private val repeatMode = "repeat_mode"
 
-    companion object {
-        private const val FLAG_ALWAYS_SHOW_TICKER = 0x1000000
-        private const val FLAG_ONLY_UPDATE_TICKER = 0x2000000
-    }
-
     @OptIn(UnstableApi::class)
     private fun setCustomButtons(player: ForwardingPlayer) {
         if (SettingsLibrary.NotificationEnableIcon) {
@@ -1036,27 +1031,6 @@ class YosPlaybackService : MediaSessionService() {
             mediaSession?.setCustomLayout(emptyList())
         }
     }
-
-    /*fun sendLyricTicker(lyric: String) {
-        val notification = NotificationCompat.Builder(this, channelID).apply {
-            setTicker(lyric)
-            setSmallIcon(R.drawable.flamingo_icon_notification)
-        }.build().also {
-            it.extras.putInt("ticker_icon", R.drawable.flamingo_icon_notification)
-            it.extras.putBoolean("ticker_icon_switch", true)
-            it.flags = it.flags.or(FLAG_ALWAYS_SHOW_TICKER).or(FLAG_ONLY_UPDATE_TICKER)
-        }
-
-        if (ActivityCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-
-        NotificationManagerCompat.from(this).notify(notificationID, notification)
-    }*/
 
     private var saveJob: Job? = null
 
@@ -1350,7 +1324,6 @@ class YosPlaybackService : MediaSessionService() {
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    /*mediaSession?.let { MediaController.sendNotification(it,context) }*/
                     listenHistoryTracker?.onTrackChanged()
                     listenStatsTracker?.onTrackChanged()
 
@@ -1379,28 +1352,6 @@ class YosPlaybackService : MediaSessionService() {
                     super.onMediaItemTransition(mediaItem, reason)
                 }
 
-                /*override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    saveData()
-                    super.onIsPlayingChanged(isPlaying)
-                }
-
-                override fun onRepeatModeChanged(repeatMode: Int) {
-                    saveData()
-                    super.onRepeatModeChanged(repeatMode)
-                }
-
-                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                    saveData()
-                    super.onShuffleModeEnabledChanged(shuffleModeEnabled)
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState != Player.STATE_BUFFERING) {
-                        saveData()
-                    }
-                    super.onPlaybackStateChanged(playbackState)
-                }*/
-
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     super.onIsPlayingChanged(isPlaying)
                     MediaViewModelObject.isPlaying.value = isPlaying
@@ -1423,11 +1374,6 @@ class YosPlaybackService : MediaSessionService() {
 
             }
         )
-
-        /*val repeatButton = CommandButton.Builder()
-            .setIconResId(android.R.drawable.ic_media_rew)
-            .setSessionCommand(SessionCommand(SAVE_TO_FAVORITES, Bundle()))
-            .build()*/
 
         @Suppress("DEPRECATION")
         class YosMediaSessionCallback : MediaSession.Callback {
@@ -1475,33 +1421,6 @@ class YosPlaybackService : MediaSessionService() {
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 )
             }
-            /*override fun onMediaButtonEvent(
-                session: MediaSession,
-                controllerInfo: MediaSession.ControllerInfo,
-                intent: Intent
-            ): Boolean {
-                val keyEvent = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
-                if (keyEvent != null) {
-                    when (keyEvent.keyCode) {
-                        KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                            player.fadePlay()
-                        }
-
-                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                            player.fadePause()
-                        }
-
-                        KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                            player.seekToNextMediaItem()
-                        }
-
-                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                            player.seekToPreviousMediaItem()
-                        }
-                    }
-                }
-                return super.onMediaButtonEvent(session, controllerInfo, intent)
-            }*/
         }
 
         mediaSession =
@@ -1518,13 +1437,6 @@ class YosPlaybackService : MediaSessionService() {
                 .setShowPlayButtonIfPlaybackIsSuppressed(true)
                 .setCallback(YosMediaSessionCallback())
                 .build()
-        /*
-                val mediaButtonReceiver = ComponentName(this, MediaButtonReceiver::class.java)
-                val mediaButtonIntent = Intent(Intent.ACTION_MEDIA_BUTTON)
-                mediaButtonIntent.component = mediaButtonReceiver
-                val pendingIntent = PendingIntent.getBroadcast(this, 0, mediaButtonIntent, PendingIntent.FLAG_UPDATE_CURRENT)
-                mediaSession.setMediaButtonReceiver(pendingIntent)
-        */
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "Flamingo Media Control"
@@ -1549,15 +1461,6 @@ class YosPlaybackService : MediaSessionService() {
                 .setNotificationId(notificationID)
                 .setChannelId(channelID)
                 .build()
-
-        /*DefaultMediaNotificationProvider(
-            this,
-            {
-                notificationID
-            },
-            channelID,
-            notificationID
-        )*/
 
         notificationProvider.setSmallIcon(R.drawable.flamingo_icon_notification)
 

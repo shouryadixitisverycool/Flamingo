@@ -32,7 +32,6 @@ fun LyricGetter(navController: NavController) =
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.secondary)
-            /*.statusBarsPadding()*/
         ) {
             val apiVersion = remember("apiVersion") {
                 mutableIntStateOf(API.API_VERSION)

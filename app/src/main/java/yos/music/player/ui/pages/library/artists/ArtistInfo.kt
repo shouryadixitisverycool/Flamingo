@@ -29,7 +29,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,13 +80,11 @@ import yos.music.player.ui.pages.library.FloatingMenuPlayListPickerContent
 import yos.music.player.ui.pages.library.MusicDetailCircleButton
 import yos.music.player.ui.pages.library.MusicDetailPage
 import yos.music.player.ui.pages.library.MusicList
-import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.Title
-import yos.music.player.ui.widgets.basic.YosBottomSheetDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -541,73 +538,6 @@ private fun ArtistReleaseCard(release: ArtistRelease, onClick: () -> Unit)
                     .alpha(0.56f),
             )
         }
-    }
-}
-
-@Composable
-private fun ArtistOverflowHeader(artistName: String, songs: List<YosMediaItem>)
-{
-    val context = LocalContext.current
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(songs.firstOrNull()?.thumb)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(64.dp)
-                .clip(YosRoundedCornerShape(10.dp)),
-            error = painterResource(id = R.drawable.songcredits_monogram_person),
-            fallback = painterResource(id = R.drawable.songcredits_monogram_person),
-            placeholder = painterResource(id = R.drawable.songcredits_monogram_person),
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = artistName,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(id = R.string.page_library_album_desc, songs.size),
-                fontSize = 13.5.sp,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .alpha(0.55f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ArtistAddToPlaylistSheet(
-    isOpen: MutableState<Boolean>,
-    artistName: String,
-    songs: List<YosMediaItem>,
-)
-{
-    if (!isOpen.value) return
-
-    YosBottomSheetDialog(
-        blurred = true,
-        onDismissRequest = { isOpen.value = false },
-    ) {
-        ArtistAddToPlaylistContent(
-            artistName = artistName,
-            songs = songs,
-            onDone = { isOpen.value = false },
-        )
     }
 }
 

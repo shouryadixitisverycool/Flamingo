@@ -57,14 +57,6 @@ fun SelectItem(
                     text = value, fontSize = 15.sp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                /*Icon(
-                    painter = painterResource(id = R.drawable.arrow_up_down),
-                    contentDescription = "choose",
-                    modifier = Modifier
-                        .height(16.dp)
-                        .alpha(0.8f),
-                    tint = MaterialTheme.colorScheme.onBackground
-                )*/
                 Icon(
                     painter = painterResource(id = R.drawable.ic_action_next), contentDescription = title,
                     modifier = Modifier
@@ -149,13 +141,6 @@ fun SwitchItem(
         }
         onClick?.invoke()
     }) {
-        /*Switch(checkedLambda = checkedLambda, onValueChange = {
-            if (onClick != null) {
-                Vibrator.click(context)
-            }
-            onClick?.invoke()
-        })*/
-
         CupertinoSwitch(checked = checkedLambda(), onCheckedChange = {
             if (onClick != null){
                 Vibrator.click(context)
@@ -235,59 +220,3 @@ fun DefaultItem(
         }
     }
 }
-
-/*
-@Composable
-fun Switch(
-    checkedLambda: () -> Boolean,
-    onValueChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    switchHeight: Dp = 28.dp,
-    switchWidth: Dp = 50.dp,
-    trackColor: Color = Color(0x1A333333) withNight Color(0x1AF1F1F1),
-    trackColorChecked: Color = MaterialTheme.colorScheme.primary,
-    thumbColor: Color = Color(0xFFFFFFFF),
-    thumbColorChecked: Color = Color(0xFFFFFFFF),
-    animationDuration: Int = 150
-) {
-    val switchPadding = (switchHeight - 14.5.dp) / 2
-    val thumbSize = switchHeight - switchPadding * 2
-    val thumbPosition = animateFloatAsState(
-        if (checkedLambda()) 1f else 0f, spring(0.65f)
-    )
-    val animatedTrackColor = animateColorAsState(
-        if (checkedLambda()) trackColorChecked else trackColor,
-        tween(durationMillis = animationDuration)
-    )
-    val animatedThumbColor = animateColorAsState(
-        if (checkedLambda()) thumbColorChecked else thumbColor,
-        tween(durationMillis = animationDuration)
-    )
-    Box(
-        modifier
-            .size(switchWidth, switchHeight)
-            .clip(RoundedCornerShape(switchHeight / 2))
-            .background(animatedTrackColor.value)
-            .clickable(indication = null,
-                interactionSource = remember {
-                    MutableInteractionSource()
-                }) { onValueChange(!checkedLambda()) }
-            .padding(switchPadding)
-    ) {
-        val density = LocalDensity.current
-        Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .offset {
-                    IntOffset(x = with(density) {
-                        ((switchWidth - switchHeight) * thumbPosition.value)
-                            .toPx()
-                            .toInt()
-                    }, y = 0)
-                }
-                .size(thumbSize)
-                .clip(CircleShape)
-                .background(animatedThumbColor.value)
-        )
-    }
-}*/

@@ -45,13 +45,6 @@ fun BottomNavigator(
             .navigationBarsHeight(64.dp)
         //.background(Color.White withNight Color.Black)
     ) {
-        /*Spacer(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(0.08f)
-                .height(1.6.dp)
-                .background(Color.Black withNight Color.White)
-        )*/
         Row(
             modifier = Modifier
                 .fillMaxWidth()

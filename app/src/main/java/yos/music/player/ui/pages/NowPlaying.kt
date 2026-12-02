@@ -30,7 +30,6 @@ import androidx.compose.animation.core.EaseOutQuart
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -100,7 +99,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -118,7 +116,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -263,24 +260,6 @@ private fun queueItemKey(
     return "$sectionKey:${music.uri}:${music.mediaId}:$duplicateOrdinal"
 }
 
-/*
-private val MaterialFadeInTransitionSpec
-    get() = SharedElementsTransitionSpec(
-        pathMotionFactory = LinearMotionFactory,
-        durationMillis = AnimDurationMillis,
-        fadeMode = FadeMode.In,
-        easing = EaseOutQuart
-    )
-
-private val MaterialFadeOutTransitionSpec
-    get() = SharedElementsTransitionSpec(
-        pathMotionFactory = LinearMotionFactory,
-        durationMillis = AnimDurationMillis,
-        fadeMode = FadeMode.Out,
-        easing = EaseOutQuart
-    )
-*/
-
 @ExperimentalSharedTransitionApi
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -342,10 +321,6 @@ fun NowPlaying(
             mutableIntStateOf(mediaControl?.repeatMode ?: REPEAT_MODE_OFF)
         }
 
-        /*val nowPage = rememberSaveable(key = "NowPlaying_nowPage") {
-            MainViewModelObject.nowPage
-        }*/
-
         // 触摸超时
         YosWrapper {
             LaunchedEffect(showControl.value, nowPageLambda(), lastClickTime.longValue) {
@@ -367,11 +342,6 @@ fun NowPlaying(
 
         // 背景流光
         YosWrapper {
-            /*BlendBackgroundView(
-        bitmapLambda = { bitmap.value },
-        isPlayingLambda = { isPlaying.value },
-        nowPage = { nowPage.value }
-    )*/
             YosFloatingLight(
                 album = { bitmap.value },
                 isPlaying = isPlayingStatusLambda,
@@ -384,20 +354,6 @@ fun NowPlaying(
 
         // 实际显示区
         YosWrapper {
-            /*
-        val controlAlpha = animateFloatAsState(
-            targetValue = if (showControl.value) 1f else 0f,
-            tween(200)
-        )
-
-        val buttonEnabled = remember("NowPlaying_buttonEnabled") {
-            derivedStateOf { controlAlpha.value != 0f }
-        }
-
-        val translationButtonEnabled = remember("NowPlaying_translationButtonEnabled") {
-            derivedStateOf { buttonEnabled.value && alpha.value != 0f }
-        }*/
-
             val scope = rememberCoroutineScope()
 
             val alphaAnim = remember { Animatable(0f) }
@@ -655,7 +611,6 @@ fun NowPlaying(
                 ) {
                     Box(
                         Modifier
-                            /*.fillMaxHeight(0.385f)*/
                             .fillMaxHeight(0.437f)
                             .fillMaxWidth()
                     ) {
@@ -670,8 +625,6 @@ fun NowPlaying(
                                             indication = null,
                                             onClick = {
                                                 //showControl.value = true
-                                                /*lastClickTime.longValue =
-                                                TimeUtils.getNowMills()*/
                                             })
                                 )
                             }
@@ -799,11 +752,6 @@ fun NowPlaying(
                                             lastClickTime.longValue = TimeUtils.getNowMills()
                                         },
                                         modifier = Modifier
-                                            /*.graphicsLayer {
-                                                compositingStrategy =
-                                                    CompositingStrategy.Offscreen
-                                                //this.alpha = controlAlpha.value
-                                            }*/
                                             .padding(top = 52.dp),
                                         onWhile = {
                                             shuffleModeEnabled.value =
@@ -1709,13 +1657,6 @@ private fun Lyric(
                                 Color.Black,
                                 Color.Black,
                                 Color.Black,
-                                /*Color(0xD9000000),
-                                Color(0xA6000000),
-                                Color(0x73000000),
-                                Color(0x59000000),
-                                Color(0x3F000000),
-                                Color(0x21000000),
-                                Color(0x0C000000),*/
                                 Color.Black,
                                 Color.Black,
                                 Color.Black,
@@ -2717,9 +2658,6 @@ private fun PlayerControl(
             }
 
             // 边距填充
-            /*YosWrapper {
-                Spacer(modifier = Modifier.navigationBarsHeight(5.dp))
-            }*/
             // 为显示设备名称，迁移到 AirPlay 底部处理
         }
     }

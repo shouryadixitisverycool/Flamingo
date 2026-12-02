@@ -96,7 +96,6 @@ import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.MusicLibrary.songs
-import yos.music.player.data.libraries.MusicLibrary.toMediaItem
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
 import yos.music.player.data.libraries.PlayListLibrary.addMusicIfAbsent
@@ -133,7 +132,6 @@ fun NormalMusic(navController: NavController) {
     Column(
         Modifier
             .fillMaxSize()
-        /*.statusBarsPadding()*/
     ) {
         val pageInfo = LibraryObject.getTargetListWithTitle()
 
@@ -996,12 +994,6 @@ fun FloatingMenu(
                             backgroundColor = Color(0xFFE9E9E9) withNight Color(0xFF161616),
                             modifier = Modifier
                                 .padding(end = 12.dp)
-                                /*.shadow(
-                                    spotColor = shadowColor,
-                                    shape = shape,
-                                    elevation = shadow.value.dp,
-                                    clip = false
-                                )*/
                                 .graphicsLayer {
                                     this.shape = shape
                                     this.spotShadowColor = shadowColor

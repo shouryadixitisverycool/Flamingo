@@ -21,7 +21,6 @@ fun Library(navController: NavController) {
     Column(
         Modifier
             .fillMaxSize()
-        /*.statusBarsPadding()*/
     ) {
         Title(
             title = stringResource(id = R.string.page_library_title),

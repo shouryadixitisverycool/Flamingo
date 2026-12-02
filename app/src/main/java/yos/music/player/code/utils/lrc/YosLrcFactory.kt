@@ -13,22 +13,6 @@ class YosLrcFactory(private val formatText: Boolean = true) {
      * Lrc 歌词文本处理方法
      * @param lrcText Lrc 格式的文本
      */
-    /*fun formatLrcEntries(lrcText: String): List<Pair<Float, String>> {
-        val lrcLines = lrcText.lines()
-        return lrcLines.mapNotNull { line ->
-            val timeIndex = line.indexOf("]")
-            if (timeIndex == -1) return@mapNotNull null
-            val timeText = line.substring(1, timeIndex)
-            val timeParts = timeText.split(":")
-            if (timeParts.size != 2) return@mapNotNull null
-            val minutes = timeParts[0].toIntOrNull() ?: return@mapNotNull null
-            val seconds = timeParts[1].toFloatOrNull() ?: return@mapNotNull null
-            val time = (minutes * 60 + seconds) * 1000
-            val lyric = line.substring(timeIndex + 1)
-            if (lyric.isBlank() || lyric.trim() == "//") return@mapNotNull null
-            time to if (formatText) lyric.replace(Regex("(?!\\n)\\s+"), " ").trim() else lyric
-        }
-    }*/
     fun formatLrcEntries(lrcText: String): List<List<Pair<Float, String>>> {
         val lrcLines = lrcText.lines()
         val timeLyricPairs = mutableListOf<MutableList<Pair<Float, String>>>()
@@ -40,22 +24,6 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     .replace(Regex("(\\[\\d{2}:\\d{2}\\.\\d{2,3}]){2,}"), "$1")
             val currentLinePairs = mutableListOf<Pair<Float, String>>()
             while (remainingLine.isNotEmpty()) {
-                /*val timeIndex = remainingLine.indexOf("]")
-                if (timeIndex == -1) break
-                val timeText = remainingLine.substring(1, timeIndex)
-                val timeParts = timeText.split(":")
-                if (timeParts.size != 2) break
-                val minutes = timeParts[0].toIntOrNull() ?: break
-                val seconds = timeParts[1].toFloatOrNull() ?: break
-                val time = (minutes * 60 + seconds) * 1000
-                remainingLine = remainingLine.substring(timeIndex + 1)
-                val nextTimeIndex = remainingLine.indexOf("[")
-                val lyric = if (nextTimeIndex != -1) {
-                    remainingLine.substring(0, nextTimeIndex)
-                } else {
-                    remainingLine
-                }*/
-
                 val timeIndex = remainingLine.indexOf("[")
                 if (timeIndex == -1) break
                 val timeAfter = remainingLine.indexOf("]")
@@ -179,12 +147,6 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                 }
             }
 
-            /*if (runCatching { lyric.ifNeedMirror() }.getOrDefault(false)) {
-                otherSideResult.add(!otherSide)
-            } else {
-                otherSideResult.add(otherSide)
-            }*/
-
             otherSideResult.add(otherSide)
 
 
@@ -210,9 +172,3 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         }
     }
 }
-
-/*
-private fun String.ifNeedMirror(): Boolean {
-    val directionality = Character.getDirectionality(this.trim().first())
-    return directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT || directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
-}*/

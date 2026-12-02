@@ -44,7 +44,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -163,11 +162,7 @@ import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.NavItem
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.YosWrapper
-import java.io.File
 import kotlin.math.abs
-
-/*//MediaPlayer全局控制器
-var mediaController = yos.music.player.code.MediaController*/
 
 class MainActivity : BaseActivity() {
 
@@ -208,18 +203,6 @@ class MainActivity : BaseActivity() {
 
                     val scope = rememberCoroutineScope()
 
-                    /*val parentHeightDp = remember(parentHeight.intValue) {
-                        with(density) {
-                            parentHeight.intValue.toDp()
-                        }
-                    }*/
-
-                    /*Surface(
-                        modifier = Modifier
-                            .fillMaxSize(),
-                        color = Color.Transparent,
-                        contentColor = Color.Black withNight Color.White
-                    ) {*/
                         val miniPlayerHeight = 62.dp
                         val height = remember("MainActivity_height") { mutableIntStateOf(0) }
 
@@ -741,24 +724,6 @@ class MainActivity : BaseActivity() {
                                         }
                                     }
 
-                                    /*.graphicsLayer {
-                                        if (yosBottomSheetConfig.barShowCorner) {
-                                            shadowElevation = 7.5.dp.toPx()
-                                            spotShadowColor = Color.Black.copy(alpha = 0.2f)
-
-                                            *//*compositingStrategy =
-                                                        CompositingStrategy.Offscreen*//*
-                                                }
-                                            }*/
-                                    /*.drawWithContent {
-                                        drawContent()
-                                        drawOutline(
-                                            outline = navShape.createOutline(size, layoutDirection, this),
-                                            color = color.copy(alpha = yosBottomSheetConfig.menuAlpha),
-                                            style = Stroke(width = 0.3.dp.toPx())
-                                        )
-                                    }*/
-
                                     Surface(
                                         modifier = Modifier.graphicsLayer {
                                             translationY =
@@ -1144,18 +1109,6 @@ class MainActivity : BaseActivity() {
                                                                                     overflow = TextOverflow.Ellipsis,
                                                                                     color = Color.Black withNight Color.White
                                                                                 )
-                                                                                /*Text(
-                                                                     text = musicPlaying.value?.Artist
-                                                                         ?: "未知艺术家",
-                                                                     fontSize = 13.5.sp,
-                                                                     lineHeight = 13.5.sp,
-                                                                     modifier = Modifier.alpha(
-                                                                         0.6f
-                                                                     ),
-                                                                     maxLines = 1,
-                                                                     overflow = TextOverflow.Ellipsis,
-                                                                     color = Color.Black withNight Color.White
-                                                                 )*/
                                                                             }
                                                                         }
                                                                     }
@@ -1297,7 +1250,6 @@ class MainActivity : BaseActivity() {
                                 bottomOffset = miniPlayerHeight,
                             )
                         }
-                    /*}*/
                 }
             }
     }
@@ -1421,83 +1373,6 @@ private fun BluetoothDevice.isConnected(): Boolean
     }
 
 
-    /*LaunchedEffect(permissionState.value) {
-            val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_MEDIA_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_EXTERNAL_STORAGE
-                ) == PackageManager.PERMISSION_GRANTED
-            }
-
-            if (hasPermission) {
-                permissionState.value = PermissionState.DENIED
-                loadMusic(context)
-            }
-        }
-
-        val showDialog = remember("CheckPermission_showDialog") {
-            derivedStateOf { permissionState.value != PermissionState.DENIED  }
-        }
-
-        if (showDialog.value) {
-            val dialogProperties = ModalBottomSheetProperties(
-                securePolicy = SecureFlagPolicy.Inherit,
-                isFocusable = true,
-                shouldDismissOnBackPress = false
-            )
-
-            val bottomSheetState = rememberModalBottomSheetState()
-            val scope = rememberCoroutineScope()
-
-            YosWrapper {
-                OptionDialog(
-                    title = stringResource(id = R.string.permission_grant_title),
-                    subTitle = stringResource(id = R.string.permission_grant_subtitle),
-                    content = {
-                        Text(text = stringResource(id = R.string.permission_grant_desc))
-                    },
-                    positiveContent = stringResource(id = R.string.permission_grant_button_positive),
-                    properties = dialogProperties,
-                    bottomSheetState = bottomSheetState,
-                    onPositive = {
-                        scope.launch { bottomSheetState.hide() }.invokeOnCompletion {
-                            if (!bottomSheetState.isVisible) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    requestPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-                                } else {
-                                    requestPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }
-                                permissionState.value = PermissionState.DENIED
-                            }
-                        }
-                    },
-                    negativeContent = stringResource(id = R.string.permission_grant_button_negative),
-                    onNegative = {
-                        scope.launch { bottomSheetState.hide() }.invokeOnCompletion {
-                            if (!bottomSheetState.isVisible) {
-                                mainMusicList.value = mutableListOf()
-                                permissionState.value = PermissionState.DENIED
-                            }
-                        }
-                    }
-                ) {
-                    mainMusicList.value = mutableListOf()
-                    permissionState.value = PermissionState.DENIED
-                }
-            }
-        }*/
-
-    /*enum class PermissionState {
-        UNKNOWN,
-        GRANTED,
-        DENIED
-    }*/
-
     private fun loadMusic(context: Context, enforce: Boolean = false) {
         if (!MusicLibrary.hasAudioPermission(context)) {
             return
@@ -1513,13 +1388,4 @@ private fun BluetoothDevice.isConnected(): Boolean
         }
     }
 
-}
-
-fun readFile(path: String): String? {
-    return try {
-        File(path).readText()
-    } catch (e: Exception) {
-        //e.printStackTrace()
-        null
-    }
 }

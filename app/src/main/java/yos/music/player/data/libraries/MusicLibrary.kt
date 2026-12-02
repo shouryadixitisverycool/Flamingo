@@ -30,25 +30,6 @@ import yos.music.player.code.MediaController
 import yos.music.player.data.NormalSaver
 import yos.music.player.data.SongListSaver
 
-/*@Parcelize
-@Stable
-data class Music(
-    val title: String,
-    val artist: List<String>,
-    val album: String,
-    val path: String,
-    val date: Long,
-    val id: Long,
-    var thumb: String?,
-    val duration: Long = 0,
-    val bitrate: Int,
-    val samplingRate: Int
-) : Parcelable {
-    fun artistsToString(): String {
-        return artist.joinToString("、")
-    }
-}*/
-
 @Stable
 data class Time(
     val min: String,
@@ -297,8 +278,6 @@ object MusicLibrary {
                         putLong("Duration", this@toMediaItem.duration)
                         this@toMediaItem.modifiedDate?.let { putLong("ModifiedDate", it) }
                         this@toMediaItem.cdTrackNumber?.let { putInt("CdTrackNumber", it) }
-                        //this@toMediaItem.samplingRate?.let { putInt("SamplingRate", it) }
-                        //this@toMediaItem.bitrate?.let { putInt("Bitrate", it) }
                     })
                     .build()
             )
@@ -341,18 +320,6 @@ object MusicLibrary {
     fun unHideSong(song: YosMediaItem) {
         hideSongs = hideSongs - song
     }
-
-    /*fun removeSong(song: YosMediaItem) {
-        folders = folders.map {
-            if (it.songs.contains(song)) {
-                return@map it.copy(
-                    name = it.name,
-                    songs = it.songs.toMutableList().apply { remove(song) })
-            }
-            it
-        }
-        hideSongs = hideSongs - song
-    }*/
 
     private fun updateFolderVisibility(folder: Folder, hide: Boolean) {
         if (hide) {
@@ -421,10 +388,6 @@ object MusicLibrary {
                             }
                             cdTrackNumber?.toIntOrNull()
                                 ?.let { it1 -> putInt("CdTrackNumber", it1) }
-                            /*audioProperties?.let {
-                                putInt("SamplingRate", it.first)
-                                putInt("Bitrate", it.second)
-                            }*/
                         })
                         .build(),
                 ).build()
@@ -464,15 +427,6 @@ object MusicLibrary {
             }.let {
                 folders = it
             }
-
-            /*folders = folderList.map { (path, fileNode) ->
-                Folder(
-                    path,
-                    fileNode.songList.toList()
-                )
-            }.filter { folder ->
-                folder !in hideFolders
-            }*/
 
             updatePlayList(
                 PlayListV1(

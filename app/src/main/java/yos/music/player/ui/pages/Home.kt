@@ -560,27 +560,3 @@ fun RecommendCardItem(music: YosMediaItem, onClick: () -> Unit) =
                 }
             }
     }
-
-/*
-fun handleImage(
-    image: Bitmap
-): Bitmap {
-    var saturationBitmap = image.copy(Bitmap.Config.ARGB_8888, true)
-    saturationBitmap.applyCanvas {
-        val paint = Paint()
-        paint.isAntiAlias = true
-        paint.isFilterBitmap = true
-        paint.isDither = true
-        val saturationMatrix = ColorMatrix()
-        saturationMatrix.setSaturation(3f)
-        paint.colorFilter = ColorMatrixColorFilter(saturationMatrix)
-        drawBitmap(saturationBitmap, 0f, 0f, paint)
-        //Color(0x40000000)
-        drawColor((0x99000000).toInt(), PorterDuff.Mode.OVERLAY)
-        drawColor((0x40000000).toInt())
-    }
-    saturationBitmap = saturationBitmap.scale(16, 16)
-    //saturationBitmap = meshBitmap(saturationBitmap)
-    saturationBitmap = Toolkit.blur(saturationBitmap, 25)
-    return saturationBitmap
-}*/

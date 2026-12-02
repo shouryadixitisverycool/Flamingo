@@ -93,14 +93,6 @@ val MediaItem.modifiedDate: Long?
 val MediaItem.cdTrackNumber: Int?
     get() = this.mediaMetadata.extras?.getInt("CdTrackNumber")
 
-/*val MediaItem.samplingRate: Int
-    get() = this.mediaMetadata.extras?.getInt("SamplingRate")?:0*/
-
-/*
-val MediaItem.bitrate: Int
-    get() = this.mediaMetadata.extras?.getInt("Bitrate")?:0
-*/
-
 fun String.toMultipleArtists(): List<String> {
     val delimiters = buildList {
         add("、")
