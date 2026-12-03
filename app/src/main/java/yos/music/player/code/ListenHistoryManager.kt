@@ -6,8 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.tencent.mmkv.MMKV
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import yos.music.player.UriTypeAdapter
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
@@ -29,8 +27,9 @@ object ListenHistoryManager
 
     suspend fun loadHistory()
     {
-        val loadedHistory = withContext(Dispatchers.IO) {
-            val json = mmkv.decodeString(HISTORY_KEY) ?: return@withContext null
+        // Read through the writer's queue so a play recorded just before lands first.
+        val loadedHistory = MediaController.readPersisted {
+            val json = mmkv.decodeString(HISTORY_KEY) ?: return@readPersisted null
             val historyType = object : TypeToken<List<YosMediaItem>>() {}.type
             runCatching {
                 gson.fromJson<List<YosMediaItem>>(json, historyType)

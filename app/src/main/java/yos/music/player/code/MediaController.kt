@@ -48,21 +48,21 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.collections.buildList
 import yos.music.player.MainActivity
 import yos.music.player.R
@@ -915,6 +915,9 @@ object MediaController {
         }
     }
 
+    /** Runs a disk read after every earlier [persist] write, so it never sees an older value. */
+    suspend fun <T> readPersisted(block: () -> T): T = withContext(persistDispatcher) { block() }
+
     /**
      * Blocks until queued [persist] writes finish, for at most [timeoutMs]. Only for the
      * service's onDestroy, where the process may be killed right after.
@@ -1094,6 +1097,8 @@ class YosPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var trackInfoJob: Job? = null
     private var trackInfoMediaId: String? = null
+    private var staleTrackInfoClearJob: Job? = null
+    private val staleTrackInfoClearMs = 300L
     private var saveJob: Job? = null
 
     fun saveDataWithDelay() {
@@ -1348,6 +1353,23 @@ class YosPlaybackService : MediaSessionService() {
         forwardingPlayer.addListener(
             object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
+                    // A skip reports empty tracks while the next item prepares, so the song
+                    // change is handled before the empty check: stop the previous song's
+                    // load, and clear its lyrics and quality badge unless the new song's
+                    // info arrives within a short delay (a normal skip swaps them directly).
+                    val currentMediaId = player.currentMediaItem?.mediaId
+                    if (currentMediaId != trackInfoMediaId) {
+                        trackInfoMediaId = currentMediaId
+                        trackInfoJob?.cancel()
+                        staleTrackInfoClearJob?.cancel()
+                        staleTrackInfoClearJob = serviceScope.launch {
+                            delay(staleTrackInfoClearMs)
+                            applyParsedLyrics(emptyLyrics)
+                            MediaViewModelObject.isDolby.value = false
+                            MediaViewModelObject.samplingRate.intValue = 0
+                            MediaViewModelObject.bitrate.intValue = 0
+                        }
+                    }
                     if (tracks.isEmpty) return
 
                     // Player state is read here on the main looper. The MediaStore query,
@@ -1381,16 +1403,6 @@ class YosPlaybackService : MediaSessionService() {
                     }
 
                     trackInfoJob?.cancel()
-                    if (mediaId != trackInfoMediaId) {
-                        // A different song: don't leave the previous song's lyrics and
-                        // quality badge up while this one's load on IO. The selected
-                        // format is known now; tag-based fallbacks fill in after.
-                        trackInfoMediaId = mediaId
-                        applyParsedLyrics(emptyLyrics)
-                        MediaViewModelObject.isDolby.value = haveJOC
-                        MediaViewModelObject.samplingRate.intValue = samplingRate
-                        MediaViewModelObject.bitrate.intValue = bitrate
-                    }
                     trackInfoJob = serviceScope.launch {
                         runCatching {
                             val loaded = withContext(Dispatchers.IO) {
@@ -1424,6 +1436,7 @@ class YosPlaybackService : MediaSessionService() {
                             }
 
                             val (parsedLyrics, resolvedSamplingRate, resolvedBitrate) = loaded
+                            staleTrackInfoClearJob?.cancel()
                             applyParsedLyrics(parsedLyrics)
                             Log.d(
                                 "FlamingoLyrics",
@@ -1595,6 +1608,11 @@ class YosPlaybackService : MediaSessionService() {
         listenHistoryTracker = null
         listenStatsTracker?.stop()
         listenStatsTracker = null
+        // A save requested in the last 200 ms hasn't reached the writer yet. Run it now,
+        // while the controller is still connected; later it would read position 0.
+        val savePending = saveJob?.isActive == true
+        saveJob?.cancel()
+        if (savePending) saveData()
         // Queue, history and stats writes were synchronous before they moved to the
         // background writer; finish the queued ones before the process can go away.
         yos.music.player.code.MediaController.flushPersist()

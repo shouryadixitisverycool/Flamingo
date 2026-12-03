@@ -47,7 +47,9 @@ internal class UpcomingSourceUpdateFilter(
     private val delegate: Player.Listener,
 ) : Player.Listener {
     private var lastForwarded: Timeline = Timeline.EMPTY
+    // Per ExoPlayer event batch; onEvents ends a batch and resets both.
     private var droppedTimelineChange = false
+    private var forwardedTimelineChange = false
     private val window = Timeline.Window()
     private val lastWindow = Timeline.Window()
 
@@ -59,6 +61,7 @@ internal class UpcomingSourceUpdateFilter(
             return
         }
         lastForwarded = timeline
+        forwardedTimelineChange = true
         delegate.onTimelineChanged(timeline, reason)
     }
 
@@ -67,22 +70,27 @@ internal class UpcomingSourceUpdateFilter(
         val index = player.currentMediaItemIndex
         if (timeline !== lastForwarded && !sameWindow(lastForwarded, timeline, index)) {
             lastForwarded = timeline
+            forwardedTimelineChange = true
             delegate.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
         }
         delegate.onMediaItemTransition(mediaItem, reason)
     }
 
-    // ExoPlayer calls onEvents after the individual callbacks of the same batch.
+    // ExoPlayer calls onEvents after the individual callbacks of the same batch. The timeline
+    // event is stripped only when the batch dropped a change and forwarded none.
     override fun onEvents(player: Player, events: Player.Events) {
-        if (droppedTimelineChange) {
-            droppedTimelineChange = false
+        val stripTimeline = droppedTimelineChange && !forwardedTimelineChange
+        droppedTimelineChange = false
+        forwardedTimelineChange = false
+        if (stripTimeline) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 val flags = FlagSet.Builder()
                 for (i in 0 until events.size()) {
                     val event = events.get(i)
                     if (event != Player.EVENT_TIMELINE_CHANGED) flags.add(event)
                 }
-                delegate.onEvents(player, Player.Events(flags.build()))
+                val remaining = flags.build()
+                if (remaining.size() > 0) delegate.onEvents(player, Player.Events(remaining))
                 return
             }
         }

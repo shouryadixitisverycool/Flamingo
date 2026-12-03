@@ -6,8 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.tencent.mmkv.MMKV
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.EnumMap
 import yos.music.player.data.libraries.ListenStatsEvent
 import yos.music.player.data.libraries.ListenStatsLibrary
@@ -39,8 +37,9 @@ object ListenStatsManager
 
     suspend fun loadEvents()
     {
-        val (loadedEvents, pendingEvents) = withContext(Dispatchers.IO)
-        {
+        // Read through the writer's queue: a commit queued just before must land first,
+        // or this would reload the older list and later write it back over the commit.
+        val (loadedEvents, pendingEvents) = MediaController.readPersisted {
             decodeEventList(EVENTS_KEY) to decodeEventList(PENDING_KEY)
         }
 
