@@ -111,12 +111,6 @@ object MusicLibrary {
     private val gson by lazy { GsonBuilder().registerTypeAdapter(Uri::class.java, UriTypeAdapter()).create() }
     private val mmkv by lazy { MMKV.mmkvWithID(mmkvID) }
 
-    private var cachedSongSource: List<YosMediaItem>? = null
-    private var cachedHiddenSongs: List<YosMediaItem>? = null
-    private var cachedFolders: List<Folder>? = null
-    private var cachedHiddenFolders: List<YosStringWrapper>? = null
-    private var cachedVisibleSongs: List<YosMediaItem>? = null
-
     var hideSongs by mutableDataSaverListStateOf(
         dataSaverInterface = SongListSaver,
         key = "hide_songs",
@@ -152,57 +146,113 @@ object MusicLibrary {
         dataSaverInterface = SongListSaver, key = "songs", initialValue = listOf<YosMediaItem>()
     )
 
+    // Inputs and result are published together in one write, so a reader on another thread
+    // (prewarm, background sort, search) never pairs new inputs with an old result.
+    private class VisibleSongs(
+        val source: List<YosMediaItem>,
+        val hiddenSongs: List<YosMediaItem>,
+        val folders: List<Folder>,
+        val hiddenFolders: List<YosStringWrapper>,
+        val visible: List<YosMediaItem>,
+    )
+
+    @Volatile
+    private var visibleSongsCache: VisibleSongs? = null
+
     val songs: List<YosMediaItem>
         get() {
-            if (
-                cachedSongSource === songSaver &&
-                cachedHiddenSongs === hideSongs &&
-                cachedFolders === folders &&
-                cachedHiddenFolders === hideFoldersSaver
-            ) {
-                cachedVisibleSongs?.let { return it }
+            // Read each state once: these reads also make composables observe them.
+            val source = songSaver
+            val hiddenSongs = hideSongs
+            val currentFolders = folders
+            val hiddenFolders = hideFoldersSaver
+            visibleSongsCache?.let {
+                if (it.source === source && it.hiddenSongs === hiddenSongs &&
+                    it.folders === currentFolders && it.hiddenFolders === hiddenFolders
+                ) {
+                    return it.visible
+                }
             }
 
-            val hiddenSongUris = hideSongs.mapNotNull { it.uri }.toSet()
-            val hiddenFolderPaths = hideFoldersSaver.map { it.value }.toSet()
-            val hiddenFolderSongUris = folders
+            val hiddenSongUris = hiddenSongs.mapNotNull { it.uri }.toSet()
+            val hiddenFolderPaths = hiddenFolders.map { it.value }.toSet()
+            val hiddenFolderSongUris = currentFolders
                 .asSequence()
                 .filter { it.path in hiddenFolderPaths }
                 .flatMap { it.songs.asSequence() }
                 .mapNotNull { it.uri }
                 .toSet()
 
-            val visibleSongs = songSaver.filter { song ->
+            val visibleSongs = source.filter { song ->
                 song.uri !in hiddenSongUris && song.uri !in hiddenFolderSongUris
             }
 
-            cachedSongSource = songSaver
-            cachedHiddenSongs = hideSongs
-            cachedFolders = folders
-            cachedHiddenFolders = hideFoldersSaver
-            cachedVisibleSongs = visibleSongs
+            visibleSongsCache = VisibleSongs(source, hiddenSongs, currentFolders, hiddenFolders, visibleSongs)
             return visibleSongs
         }
 
-    val artists
-        get() = songs/*.distinctBy { it.artist }.map { it.artist }*/.flatMap {
-            it.artistsList ?: defaultArtists
-        }
-            .distinct()
+    // Album and artist lookups used to filter every song on each call, and list screens
+    // call them once per row. The index groups songs once per song list and separator setting.
+    // Iteration order matches the old filter/distinct results: songs in library order.
+    private class LibraryIndex(val source: List<YosMediaItem>, val separators: String) {
+        val albumSongs: Map<String, List<YosMediaItem>> by lazy { groupSongsByAlbum(source) }
 
-    val albums
-        get() = songs.distinctBy { it.album ?: defaultAlbum }.map { it.album ?: defaultAlbum }
+        val artistSongs: Map<String, List<YosMediaItem>> by lazy {
+            groupSongsByArtist(source) { it.artistsList ?: defaultArtists }
+        }
+
+        // First song wins, matching songs.firstOrNull { it.uri == uri }.
+        val songsByUri: Map<Uri, YosMediaItem> by lazy {
+            val byUri = HashMap<Uri, YosMediaItem>(source.size * 2)
+            for (song in source) {
+                val uri = song.uri ?: continue
+                if (!byUri.containsKey(uri)) byUri[uri] = song
+            }
+            byUri
+        }
+
+        val albums: List<String> by lazy { albumSongs.keys.toList() }
+        val artists: List<String> by lazy { artistSongs.keys.toList() }
+    }
+
+    @Volatile
+    private var libraryIndex: LibraryIndex? = null
+
+    private fun index(): LibraryIndex {
+        // Both reads go through snapshot state, so composables still recompose on change.
+        val current = songs
+        val separators = SettingsLibrary.ArtistSplitSeparators
+        libraryIndex?.let {
+            if (it.source === current && it.separators == separators) return it
+        }
+        return LibraryIndex(current, separators).also { libraryIndex = it }
+    }
+
+    val artists: List<String>
+        get() = index().artists
+
+    val albums: List<String>
+        get() = index().albums
+
+    /** O(1) replacement for `songs.firstOrNull { it.uri == uri }`. */
+    fun songForUri(uri: Uri?): YosMediaItem? = uri?.let { index().songsByUri[it] }
+
+    /** Resolves URIs in order, dropping ones not in the library. */
+    fun songsForUris(uris: List<Uri>): List<YosMediaItem> {
+        val byUri = index().songsByUri
+        return uris.mapNotNull { byUri[it] }
+    }
 
     @Stable
     object Album {
-        operator fun get(albumName: String) =
-            songs.filter { (it.album ?: defaultAlbum) == albumName }
+        operator fun get(albumName: String): List<YosMediaItem> =
+            index().albumSongs[albumName] ?: emptyList()
     }
 
     @Stable
     object Artist {
-        operator fun get(artistName: String) =
-            songs.filter { (it.artistsList ?: defaultArtists).contains(artistName) }
+        operator fun get(artistName: String): List<YosMediaItem> =
+            index().artistSongs[artistName] ?: emptyList()
     }
 
     fun updatePlayList(playListV1: PlayListV1) {
@@ -269,16 +319,18 @@ object MusicLibrary {
                     .setRecordingMonth(this.recordingMonth)
                     .setRecordingYear(this.recordingYear)
                     .setReleaseYear(this.releaseYear)
-                    .setExtras(Bundle().apply {
-                        this@toMediaItem.artistId?.let { putLong("ArtistId", it) }
-                        this@toMediaItem.albumId?.let { putLong("AlbumId", it) }
-                        this@toMediaItem.genreId?.let { putLong("GenreId", it) }
-                        putString("Author", this@toMediaItem.author)
-                        this@toMediaItem.addDate?.let { putLong("AddDate", it) }
-                        putLong("Duration", this@toMediaItem.duration)
-                        this@toMediaItem.modifiedDate?.let { putLong("ModifiedDate", it) }
-                        this@toMediaItem.cdTrackNumber?.let { putInt("CdTrackNumber", it) }
-                    })
+                    .setExtras(
+                        SongExtras.bundle(
+                            artistId = artistId,
+                            albumId = albumId,
+                            genreId = genreId,
+                            author = author,
+                            addDate = addDate,
+                            duration = duration,
+                            modifiedDate = modifiedDate,
+                            cdTrackNumber = cdTrackNumber,
+                        )
+                    )
                     .build()
             )
             .build()
@@ -366,29 +418,18 @@ object MusicLibrary {
                         .setRecordingMonth(recordingMonth)
                         .setRecordingYear(recordingYear)
                         .setReleaseYear(releaseYear)
-                        .setExtras(Bundle().apply {
-                            if (artistId != null) {
-                                putLong("ArtistId", artistId)
-                            }
-                            if (albumId != null) {
-                                putLong("AlbumId", albumId)
-                            }
-                            if (genreId != null) {
-                                putLong("GenreId", genreId)
-                            }
-                            putString("Author", author)
-                            if (addDate != null) {
-                                putLong("AddDate", addDate)
-                            }
-                            if (duration != null) {
-                                putLong("Duration", duration)
-                            }
-                            if (modifiedDate != null) {
-                                putLong("ModifiedDate", modifiedDate)
-                            }
-                            cdTrackNumber?.toIntOrNull()
-                                ?.let { it1 -> putInt("CdTrackNumber", it1) }
-                        })
+                        .setExtras(
+                            SongExtras.bundle(
+                                artistId = artistId,
+                                albumId = albumId,
+                                genreId = genreId,
+                                author = author,
+                                addDate = addDate,
+                                duration = duration,
+                                modifiedDate = modifiedDate,
+                                cdTrackNumber = cdTrackNumber?.toIntOrNull(),
+                            )
+                        )
                         .build(),
                 ).build()
         },
@@ -428,17 +469,43 @@ object MusicLibrary {
                 folders = it
             }
 
-            updatePlayList(
-                PlayListV1(
-                    playingMusicUris = MediaController.playingMusicList.value.orEmpty().mapNotNull { it.uri?.toString() },
-                    nextInQueueMusicUris = MediaController.nextInQueueMusicList.value.mapNotNull { it.uri?.toString() },
-                    historyMusicUris = MediaController.historyMusicList.value.mapNotNull { it.uri?.toString() },
-                    musicPlayingUri = MediaController.musicPlaying.value?.uri?.toString(),
-                    shuffleModeEnabled = MediaController.queueShuffleEnabled.value,
-                )
+            val playList = PlayListV1(
+                playingMusicUris = MediaController.playingMusicList.value.orEmpty().mapNotNull { it.uri?.toString() },
+                nextInQueueMusicUris = MediaController.nextInQueueMusicList.value.mapNotNull { it.uri?.toString() },
+                historyMusicUris = MediaController.historyMusicList.value.mapNotNull { it.uri?.toString() },
+                musicPlayingUri = MediaController.musicPlaying.value?.uri?.toString(),
+                shuffleModeEnabled = MediaController.queueShuffleEnabled.value,
             )
+            // Same writer as saveQueueState, so a queue save queued earlier can't land after this.
+            MediaController.persist { updatePlayList(playList) }
 
             result
         }
     }
+}
+
+/** Songs per album name, keys and values in library order. */
+internal fun groupSongsByAlbum(songs: List<YosMediaItem>): Map<String, List<YosMediaItem>> {
+    val grouped = LinkedHashMap<String, MutableList<YosMediaItem>>()
+    for (song in songs) {
+        grouped.getOrPut(song.album ?: defaultAlbum) { ArrayList() }.add(song)
+    }
+    return grouped
+}
+
+/**
+ * Songs per artist, keys in first-appearance order and each song listed once per artist,
+ * matching `songs.flatMap(artistsOf).distinct()` and `songs.filter { artistsOf(it).contains(name) }`.
+ */
+internal fun groupSongsByArtist(
+    songs: List<YosMediaItem>,
+    artistsOf: (YosMediaItem) -> List<String>,
+): Map<String, List<YosMediaItem>> {
+    val grouped = LinkedHashMap<String, MutableList<YosMediaItem>>()
+    for (song in songs) {
+        for (artist in artistsOf(song).distinct()) {
+            grouped.getOrPut(artist) { ArrayList() }.add(song)
+        }
+    }
+    return grouped
 }

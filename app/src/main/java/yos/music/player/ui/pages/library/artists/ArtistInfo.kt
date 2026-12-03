@@ -63,7 +63,7 @@ import yos.music.player.data.libraries.ArtistRelease
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
-import yos.music.player.data.libraries.PlayListLibrary.addMusicIfAbsent
+import yos.music.player.data.libraries.PlayListLibrary.addMusicsIfAbsent
 import yos.music.player.data.libraries.PlayListLibrary.playList
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
@@ -562,12 +562,9 @@ private fun ArtistAddToPlaylistContent(
 
     val performBulkAdd: (PlayList) -> Unit = { target ->
         scope.launch(Dispatchers.IO) {
-            var addedCount = 0
-            songs.forEach { song ->
-                val live = playList.firstOrNull { it.listID == target.listID } ?: return@forEach
-                PlayListLibrary.run {
-                    if (live.addMusicIfAbsent(song)) addedCount++
-                }
+            val live = playList.firstOrNull { it.listID == target.listID }
+            val addedCount = if (live == null) 0 else {
+                PlayListLibrary.run { live.addMusicsIfAbsent(songs.mapNotNull { it.uri }) }
             }
 
             withContext(Dispatchers.Main) {

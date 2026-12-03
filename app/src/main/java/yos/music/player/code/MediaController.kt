@@ -1,6 +1,7 @@
 package yos.music.player.code
 
 import android.app.NotificationChannel
+import android.net.Uri
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
@@ -50,10 +51,18 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.collections.buildList
 import yos.music.player.MainActivity
 import yos.music.player.R
@@ -202,7 +211,10 @@ object MediaController {
         checkHookStatusRunnable = object : Runnable {
             override fun run() {
                 hooked = lyricAPI.hasEnable
-                SettingsLibrary.StatusBarLyricHooked = hooked
+                // Avoid an MMKV write and snapshot invalidation every 1.5 s when nothing changed.
+                if (SettingsLibrary.StatusBarLyricHooked != hooked) {
+                    SettingsLibrary.StatusBarLyricHooked = hooked
+                }
                 handler.postDelayed(this, 1500)
             }
         }
@@ -366,9 +378,10 @@ object MediaController {
             mediaControl?.repeatMode ?: REPEAT_MODE_OFF
         }
 
+        val orderedMediaItems = orderedQueue.map { it.toMediaItem() }
         withContext(Dispatchers.Main) {
             mediaControl?.setMediaItems(
-                orderedQueue.map { it.toMediaItem() },
+                orderedMediaItems,
                 currentQueueIndex,
                 position
             )
@@ -423,8 +436,9 @@ object MediaController {
             it.addAll(insertAt, musicList)
         }
 
+        val insertedMediaItems = musicList.map { it.toMediaItem() }
         withContext(Dispatchers.Main) {
-            controller.addMediaItems(insertAt, musicList.map { it.toMediaItem() })
+            controller.addMediaItems(insertAt, insertedMediaItems)
         }
 
         nextInQueueMusicList.value = currentNextInQueue + musicList
@@ -472,13 +486,18 @@ object MediaController {
             currentQueue
         }
 
+        val upcomingMediaItems = if (upcoming.isNotEmpty()) {
+            updatedQueue.drop(currentIndex + 1 + currentNextInQueue.size).map { it.toMediaItem() }
+        } else {
+            emptyList()
+        }
         withContext(Dispatchers.Main) {
             controller.shuffleModeEnabled = false
             if (upcoming.isNotEmpty()) {
                 controller.replaceMediaItems(
                     currentIndex + 1 + currentNextInQueue.size,
                     controller.mediaItemCount,
-                    updatedQueue.drop(currentIndex + 1 + currentNextInQueue.size).map { it.toMediaItem() }
+                    upcomingMediaItems
                 )
             }
             YosPlaybackService().setCustomButtons(controller)
@@ -515,9 +534,10 @@ object MediaController {
 
         val currentQueueIndex = historyQueue.size.coerceAtMost(restoredQueue.lastIndex)
 
+        val restoredMediaItems = restoredQueue.map { it.toMediaItem() }
         withContext(Dispatchers.Main) {
             mediaControl?.setMediaItems(
-                restoredQueue.map { it.toMediaItem() },
+                restoredMediaItems,
                 currentQueueIndex,
                 position
             )
@@ -877,16 +897,58 @@ object MediaController {
         syncQueueState(orderedQueue, controller.currentMediaItemIndex.coerceAtLeast(0), currentMusic)
     }
 
+    // One worker so saves land in the order they were requested.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val persistDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val persistScope = CoroutineScope(SupervisorJob() + persistDispatcher)
+
+    /** Runs a disk write off the main thread, after any earlier [persist] call. */
+    fun persist(block: () -> Unit) {
+        persistScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("FlamingoPersist", "Background write failed", t)
+            }
+        }
+    }
+
+    /** Runs a disk read after every earlier [persist] write, so it never sees an older value. */
+    suspend fun <T> readPersisted(block: () -> T): T = withContext(persistDispatcher) { block() }
+
+    /**
+     * Blocks until queued [persist] writes finish, for at most [timeoutMs]. Only for the
+     * service's onDestroy, where the process may be killed right after.
+     */
+    fun flushPersist(timeoutMs: Long = 1_000) {
+        runBlocking {
+            withTimeoutOrNull(timeoutMs) {
+                persistScope.coroutineContext.job.children.toList().joinAll()
+            }
+        }
+    }
+
     fun saveQueueState() {
-        MusicLibrary.updatePlayList(
-            PlayListV1(
-                playingMusicUris = playingMusicList.value.orEmpty().mapNotNull { it.uri?.toString() },
-                nextInQueueMusicUris = nextInQueueMusicList.value.mapNotNull { it.uri?.toString() },
-                historyMusicUris = historyMusicList.value.mapNotNull { it.uri?.toString() },
-                musicPlayingUri = musicPlaying.value?.uri?.toString(),
-                shuffleModeEnabled = queueShuffleEnabled.value,
+        // Snapshot the immutable lists now; mapping thousands of URIs and the Gson
+        // write used to run on the main thread after every play/pause and skip.
+        val playing = playingMusicList.value.orEmpty()
+        val nextInQueue = nextInQueueMusicList.value
+        val history = historyMusicList.value
+        val playingUri = musicPlaying.value?.uri?.toString()
+        val shuffleEnabled = queueShuffleEnabled.value
+        persist {
+            MusicLibrary.updatePlayList(
+                PlayListV1(
+                    playingMusicUris = playing.mapNotNull { it.uri?.toString() },
+                    nextInQueueMusicUris = nextInQueue.mapNotNull { it.uri?.toString() },
+                    historyMusicUris = history.mapNotNull { it.uri?.toString() },
+                    musicPlayingUri = playingUri,
+                    shuffleModeEnabled = shuffleEnabled,
+                )
             )
-        )
+        }
     }
 
     fun onCase(mediaItem: YosMediaItem) {
@@ -1032,6 +1094,11 @@ class YosPlaybackService : MediaSessionService() {
         }
     }
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var trackInfoJob: Job? = null
+    private var trackInfoMediaId: String? = null
+    private var staleTrackInfoClearJob: Job? = null
+    private val staleTrackInfoClearMs = 300L
     private var saveJob: Job? = null
 
     fun saveDataWithDelay() {
@@ -1045,15 +1112,17 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     private fun saveData() {
+        // Controller state must be read on Main; Gson and MMKV run on the persist dispatcher.
         if (musicPlaying.value != null && mediaControl != null) {
-            MusicLibrary.updatePlayStatus(
-                PlayStatus(
-                    musicPlaying.value,
-                    mediaControl?.currentPosition ?: 0,
-                    yos.music.player.code.MediaController.queueShuffleEnabled.value,
-                    mediaControl?.repeatMode ?: REPEAT_MODE_ALL
-                )
+            val playStatus = PlayStatus(
+                musicPlaying.value,
+                mediaControl?.currentPosition ?: 0,
+                yos.music.player.code.MediaController.queueShuffleEnabled.value,
+                mediaControl?.repeatMode ?: REPEAT_MODE_ALL
             )
+            yos.music.player.code.MediaController.persist {
+                MusicLibrary.updatePlayStatus(playStatus)
+            }
         }
         yos.music.player.code.MediaController.saveQueueState()
     }
@@ -1153,7 +1222,8 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     private fun parseLrcLyrics(lrcContent: String): YosParsedLyricData {
-        val entries = YosLrcFactory().formatLrcEntries(lrcContent)
+        val lrcFactory = YosLrcFactory()
+        val entries = lrcFactory.formatLrcEntries(lrcContent)
         val endTimes = entries.mapIndexed { index, line ->
             entries.getOrNull(index + 1)?.firstOrNull()?.first
                 ?: line.lastOrNull()?.first
@@ -1165,7 +1235,7 @@ class YosPlaybackService : MediaSessionService() {
         return YosParsedLyricData(
             entries = entries,
             endTimes = endTimes,
-            otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
+            otherSideForLines = lrcFactory.otherSideForLines,
             transliterations = emptySecondaryText,
             subtitles = emptySecondaryText,
             isTtml = false
@@ -1182,6 +1252,15 @@ class YosPlaybackService : MediaSessionService() {
             isTtml = false
         )
     }
+
+    private val emptyLyrics = YosParsedLyricData(
+        entries = emptyList(),
+        endTimes = emptyList(),
+        otherSideForLines = emptyList(),
+        transliterations = emptyList(),
+        subtitles = emptyList(),
+        isTtml = false,
+    )
 
     private fun applyParsedLyrics(parsedLyrics: YosParsedLyricData) {
         MediaViewModelObject.lrcEntries.value = parsedLyrics.entries
@@ -1250,6 +1329,19 @@ class YosPlaybackService : MediaSessionService() {
             override fun isPlaying(): Boolean {
                 return FadeExo.targetStatus != 0
             }
+
+            private val filteredListeners = HashMap<Player.Listener, Player.Listener>()
+
+            override fun addListener(listener: Player.Listener) {
+                if (listener in filteredListeners) return
+                val filtered = UpcomingSourceUpdateFilter(player, listener)
+                filteredListeners[listener] = filtered
+                super.addListener(filtered)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                super.removeListener(filteredListeners.remove(listener) ?: listener)
+            }
         }
 
         listenHistoryTracker = ListenHistoryTracker(player)
@@ -1261,15 +1353,37 @@ class YosPlaybackService : MediaSessionService() {
         forwardingPlayer.addListener(
             object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
-                    runCatching {
+                    // A skip reports empty tracks while the next item prepares, so the song
+                    // change is handled before the empty check: stop the previous song's
+                    // load, and clear its lyrics and quality badge unless the new song's
+                    // info arrives within a short delay (a normal skip swaps them directly).
+                    val currentMediaId = player.currentMediaItem?.mediaId
+                    if (currentMediaId != trackInfoMediaId) {
+                        trackInfoMediaId = currentMediaId
+                        trackInfoJob?.cancel()
+                        staleTrackInfoClearJob?.cancel()
+                        staleTrackInfoClearJob = serviceScope.launch {
+                            delay(staleTrackInfoClearMs)
+                            applyParsedLyrics(emptyLyrics)
+                            MediaViewModelObject.isDolby.value = false
+                            MediaViewModelObject.samplingRate.intValue = 0
+                            MediaViewModelObject.bitrate.intValue = 0
+                        }
+                    }
+                    if (tracks.isEmpty) return
 
-                        if (tracks.isEmpty) return@runCatching
+                    // Player state is read here on the main looper. The MediaStore query,
+                    // tag reads, sidecar file reads and lyric parsing run on IO so a skip
+                    // doesn't block the UI; results are published back on Main.
+                    val path: Uri?
+                    val mediaId: String?
+                    var samplingRate = 0
+                    var bitrate = 0
+                    var haveJOC = false
 
-                        val path = player.currentMediaItem?.uri
-
-                        var samplingRate = 0
-                        var bitrate = 0
-                        var haveJOC = false
+                    try {
+                        path = player.currentMediaItem?.uri
+                        mediaId = player.currentMediaItem?.mediaId
 
                         for (i in tracks.groups) {
                             for (j in 0 until i.length) {
@@ -1283,43 +1397,60 @@ class YosPlaybackService : MediaSessionService() {
                                 break
                             }
                         }
-
-                        val thisPath = AudioMetadataUtils.resolveLocalAudioFilePath(
-                            this@YosPlaybackService,
-                            path
-                        ) ?: path?.path
-                        Log.d(
-                            "FlamingoLyrics",
-                            "Track changed uri=$path resolvedPath=$thisPath mediaId=${player.currentMediaItem?.mediaId}"
-                        )
-
-                        val parsedLyrics = loadParsedLyrics(thisPath)
-                        applyParsedLyrics(parsedLyrics)
-                        Log.d(
-                            "FlamingoLyrics",
-                            "Loaded lyrics parsedEntries=${parsedLyrics.entries.size} isTtml=${parsedLyrics.isTtml} otherSideCount=${MediaViewModelObject.otherSideForLines.size}"
-                        )
-
-                        if (thisPath != null) {
-                            // MediaViewModelObject.isDolby.value = thisPath.endsWith(".m4a")
-                            // 改为 JOC 判断
-
-                            if (samplingRate == 0 || bitrate == 0) {
-                                val audioInfo = AudioMetadataUtils.getQualityInfos(thisPath)
-                                if (samplingRate == 0) {
-                                    samplingRate = audioInfo.second
-                                } else {
-                                    bitrate = audioInfo.first
-                                }
-                            }
-                        }
-
-                        MediaViewModelObject.isDolby.value = haveJOC
-                        MediaViewModelObject.samplingRate.intValue = samplingRate
-                        MediaViewModelObject.bitrate.intValue = bitrate
-
-                    }.onFailure { throwable ->
+                    } catch (throwable: Throwable) {
                         Log.e("FlamingoLyrics", "onTracksChanged lyric processing failed", throwable)
+                        return
+                    }
+
+                    trackInfoJob?.cancel()
+                    trackInfoJob = serviceScope.launch {
+                        runCatching {
+                            val loaded = withContext(Dispatchers.IO) {
+                                val thisPath = AudioMetadataUtils.resolveLocalAudioFilePath(
+                                    this@YosPlaybackService,
+                                    path
+                                ) ?: path?.path
+                                Log.d(
+                                    "FlamingoLyrics",
+                                    "Track changed uri=$path resolvedPath=$thisPath mediaId=$mediaId"
+                                )
+
+                                val parsedLyrics = loadParsedLyrics(thisPath)
+
+                                var resolvedSamplingRate = samplingRate
+                                var resolvedBitrate = bitrate
+                                if (thisPath != null) {
+                                    // MediaViewModelObject.isDolby.value = thisPath.endsWith(".m4a")
+                                    // 改为 JOC 判断
+
+                                    if (resolvedSamplingRate == 0 || resolvedBitrate == 0) {
+                                        val audioInfo = AudioMetadataUtils.getQualityInfos(thisPath)
+                                        if (resolvedSamplingRate == 0) {
+                                            resolvedSamplingRate = audioInfo.second
+                                        }
+                                        if (resolvedBitrate == 0) {
+                                            resolvedBitrate = audioInfo.first
+                                        }
+                                    }
+                                }
+                                Triple(parsedLyrics, resolvedSamplingRate, resolvedBitrate)
+                            }
+
+                            val (parsedLyrics, resolvedSamplingRate, resolvedBitrate) = loaded
+                            staleTrackInfoClearJob?.cancel()
+                            applyParsedLyrics(parsedLyrics)
+                            Log.d(
+                                "FlamingoLyrics",
+                                "Loaded lyrics parsedEntries=${parsedLyrics.entries.size} isTtml=${parsedLyrics.isTtml} otherSideCount=${MediaViewModelObject.otherSideForLines.size}"
+                            )
+
+                            MediaViewModelObject.isDolby.value = haveJOC
+                            MediaViewModelObject.samplingRate.intValue = resolvedSamplingRate
+                            MediaViewModelObject.bitrate.intValue = resolvedBitrate
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            Log.e("FlamingoLyrics", "onTracksChanged lyric processing failed", throwable)
+                        }
                     }
                 }
 
@@ -1472,11 +1603,21 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // A save requested in the last 200 ms hasn't reached the writer yet. Run it now,
+        // while the controller is still connected; later it would read position 0.
+        // Checked first, so it doesn't depend on which scope saveJob runs in.
+        val savePending = saveJob?.isActive == true
+        saveJob?.cancel()
+        if (savePending) saveData()
+        serviceScope.cancel()
         yos.music.player.code.MediaController.stopStatusBarLyricUpdater()
         listenHistoryTracker?.stop()
         listenHistoryTracker = null
         listenStatsTracker?.stop()
         listenStatsTracker = null
+        // Queue, history and stats writes were synchronous before they moved to the
+        // background writer; finish the queued ones before the process can go away.
+        yos.music.player.code.MediaController.flushPersist()
         mediaSession?.run {
             player.release()
             release()

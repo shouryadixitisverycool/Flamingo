@@ -177,8 +177,9 @@ class MainActivity : BaseActivity() {
         ExperimentalHazeMaterialsApi::class, ExperimentalSharedTransitionApi::class
     )
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Must run before super.onCreate, per the core-splashscreen docs.
         installSplashScreen()
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             YosMusicTheme {
@@ -189,8 +190,9 @@ class MainActivity : BaseActivity() {
                     LaunchedEffect(Unit) {
                         withFrameNanos {}
                         MediaController.ensureInitialized(context)
-                        ListenHistoryManager.loadHistory()
-                        ListenStatsManager.loadEvents()
+                        // Independent loads; run them concurrently instead of back to back.
+                        launch { ListenHistoryManager.loadHistory() }
+                        launch { ListenStatsManager.loadEvents() }
                     }
 
                     val offsetY = remember("MainActivity_offsetY") { Animatable(0f) }
@@ -232,7 +234,10 @@ class MainActivity : BaseActivity() {
                         }
 
                         // 显示控制区域
-                        val yosBottomSheetConfig = object {
+                        // Remembered so it keeps one identity across recompositions instead of being
+                        // reallocated (and re-memoizing every non-composable lambda that captures it).
+                        // All getters read remembered state, so the values are unchanged.
+                        val yosBottomSheetConfig = remember("MainActivity_yosBottomSheetConfig") { object {
                             val progress
                                 get() = if (parentHeight.intValue == 0) 0f else abs(offsetY.value / parentHeight.intValue).coerceIn(
                                     0f,
@@ -255,7 +260,7 @@ class MainActivity : BaseActivity() {
 
                             val RTCorner
                                 get() = screenCorner == 0
-                        }
+                        } }
 
                         val showNowPlaying = remember("MainActivity_showNowPlaying") {
                             derivedStateOf {
@@ -346,7 +351,10 @@ class MainActivity : BaseActivity() {
                                 contentColor = MaterialTheme.colorScheme.onBackground
                             ) {
                                 // 主界面本体
-                                SharedTransitionLayout {
+                                // Plain Box instead of SharedTransitionLayout: no screen in this
+                                // NavHost uses shared elements (the album ones are commented out),
+                                // and the layout's lookahead pass re-measured every screen.
+                                Box {
                                     YosWrapper {
                                         BackHandler(showNowPlaying.value) {
                                             // println("isVisible: ${showNowPlaying.value}, nowPageNowPlaying.value: ${nowPageNowPlaying.value}")
@@ -446,7 +454,6 @@ class MainActivity : BaseActivity() {
                                             composable(UI.LocalAlbums) {
                                                 LocalAlbums(
                                                     navController,
-                                                    this@SharedTransitionLayout,
                                                     this@composable
                                                 )
                                             }
@@ -463,7 +470,6 @@ class MainActivity : BaseActivity() {
                                             composable(UI.AlbumInfo) {
                                                 AlbumInfo(
                                                     navController = navController,
-                                                    sharedTransitionScope = this@SharedTransitionLayout,
                                                     animatedContentScope = this@composable,
                                                 )
                                             }
@@ -880,7 +886,8 @@ class MainActivity : BaseActivity() {
                                                 },
                                                 nowPageLambda = { nowPageNowPlaying.value },
                                                 showNowPlaying = { showNowPlaying.value },
-                                                showMiniPlayer = { yosBottomSheetConfig.showMenu }
+                                                showMiniPlayer = { yosBottomSheetConfig.showMenu },
+                                                isSheetVisible = { yosBottomSheetConfig.progress > 0f }
                                             ) {
                                                 nowPageNowPlaying.value = it
                                             }
@@ -920,9 +927,10 @@ class MainActivity : BaseActivity() {
                                                         ) {
 
                                                             YosWrapper {
+                                                                // No menuAlpha key: derivedStateOf already tracks it, and the
+                                                                // key recomposed this scope on every drag/animation frame.
                                                                 val showMiniBarHaze = remember(
-                                                                    "MainActivity_showMiniBarHaze",
-                                                                    yosBottomSheetConfig.menuAlpha
+                                                                    "MainActivity_showMiniBarHaze"
                                                                 ) {
                                                                     derivedStateOf {
                                                                         yosBottomSheetConfig.menuAlpha == 1f && SettingsLibrary.BarBlurEffect
@@ -955,6 +963,11 @@ class MainActivity : BaseActivity() {
                                                                 }
                                                             }
 
+                                                            // Only flips at the ends of the open/close animation, so this
+                                                            // scope no longer recomposes on every frame of it.
+                                                            val miniPlayerDragEnabled = remember("MainActivity_miniPlayerDragEnabled") {
+                                                                derivedStateOf { yosBottomSheetConfig.menuAlpha == 1f }
+                                                            }
                                                             Box(
                                                                 modifier = Modifier
                                                                     .fillMaxSize()
@@ -964,7 +977,7 @@ class MainActivity : BaseActivity() {
                                                                     .draggable(
                                                                         orientation = Orientation.Horizontal,
                                                                         state = miniPlayerHorizontalState,
-                                                                        enabled = yosBottomSheetConfig.menuAlpha == 1f,
+                                                                        enabled = miniPlayerDragEnabled.value,
                                                                         onDragStopped = { velocity ->
                                                                             scope.launch {
                                                                                 val widthPx =

@@ -73,7 +73,6 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
-import yos.music.player.data.libraries.MusicLibrary.songs
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
 import yos.music.player.data.libraries.PlayListLibrary.applyEdits
@@ -215,9 +214,7 @@ fun PlayListEditModal(
         // the new title + (post-removal) song list without needing
         // an explicit nav restart.
         if (LibraryObject.targetPlayListId.value == source.listID) {
-            val resolved = finalSongs.mapNotNull { uri ->
-                songs.firstOrNull { it.uri == uri }
-            }
+            val resolved = yos.music.player.data.libraries.MusicLibrary.songsForUris(finalSongs)
             LibraryObject.setTargetListWithTitle(
                 title = finalName,
                 list = resolved,
@@ -299,7 +296,7 @@ private fun EditPlaylistContent(
     // since the playlist was saved (orphan URI).
     val resolvedSongs = remember(workingSongs.toList()) {
         workingSongs.map { uri ->
-            songs.firstOrNull { it.uri == uri }
+            yos.music.player.data.libraries.MusicLibrary.songForUri(uri)
                 ?: YosMediaItem(
                     uri = uri, mediaId = null, mimeType = null,
                     title = null, writer = null, compilation = null,

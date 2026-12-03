@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastMapNotNull
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.navigation.NavController
@@ -98,7 +97,7 @@ import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary.songs
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
-import yos.music.player.data.libraries.PlayListLibrary.addMusicIfAbsent
+import yos.music.player.data.libraries.PlayListLibrary.addMusicsIfAbsent
 import yos.music.player.data.libraries.PlayListLibrary.playList
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.LibraryObject
@@ -222,12 +221,8 @@ fun PlayLists(navController: NavController) {
             } else null,
             onBulkAddToPlaylist = { source, target ->
                 scope.launch(Dispatchers.IO) {
-                    var addedCount = 0
-                    source.songDataList.forEach { uri ->
-                        val live = playList.firstOrNull { it.listID == target.listID }
-                            ?: return@forEach
-                        if (live.addMusicIfAbsent(uriStubMedia(uri))) addedCount++
-                    }
+                    val live = playList.firstOrNull { it.listID == target.listID }
+                    val addedCount = live?.addMusicsIfAbsent(source.songDataList) ?: 0
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
                             context,
@@ -245,11 +240,8 @@ fun PlayLists(navController: NavController) {
                     PlayListLibrary.create(playlistName)
                     val created = playList.firstOrNull { it.name == playlistName }
                         ?: return@launch
-                    source.songDataList.forEach { uri ->
-                        val live = playList.firstOrNull { it.listID == created.listID }
-                            ?: return@forEach
-                        live.addMusicIfAbsent(uriStubMedia(uri))
-                    }
+                    playList.firstOrNull { it.listID == created.listID }
+                        ?.addMusicsIfAbsent(source.songDataList)
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
                             context,
@@ -261,7 +253,7 @@ fun PlayLists(navController: NavController) {
             },
             onPlayNext = {
                 scope.launch(Dispatchers.IO) {
-                    val songsInOrder = convertToSongList(playListForMenu.songDataList, songs)
+                    val songsInOrder = convertToSongList(playListForMenu.songDataList)
                     if (songsInOrder.isEmpty()) return@launch
 
                     val currentPlaying = MediaController.musicPlaying.value
@@ -372,7 +364,7 @@ fun PlayLists(navController: NavController) {
                         if (reorderActive.value) { return@playlistClick }
                         scope.launch(Dispatchers.IO) {
                             val targetTitle = playList.name
-                            val targetList = convertToSongList(playList.songDataList, songs)
+                            val targetList = convertToSongList(playList.songDataList)
                             LibraryObject.setTargetListWithTitle(
                                 targetTitle,
                                 targetList,
@@ -456,20 +448,14 @@ private fun PlayListDivider() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 102.dp)
-            .alpha(0.15f)
             .height(0.5.dp)
-            .background(Color.Black withNight Color.White),
+            .background((Color.Black withNight Color.White).copy(alpha = 0.15f)),
     )
 }
 
-private fun convertToSongList(
-    songDataList: List<Uri>,
-    songs: List<YosMediaItem>
-): List<YosMediaItem> {
-    return songDataList.fastMapNotNull { uri ->
-        songs.find { it.uri == uri }
-    }
-}
+// Same result as mapping each URI to the first library song with that URI.
+private fun convertToSongList(songDataList: List<Uri>): List<YosMediaItem> =
+    yos.music.player.data.libraries.MusicLibrary.songsForUris(songDataList)
 
 @Composable
 private fun PlayListContextMenu(
@@ -754,9 +740,7 @@ private fun PlayListContextMenuHeader(playList: PlayList)
     val context = LocalContext.current
     val shape = YosRoundedCornerShape(5.dp)
     val songsInPlaylist = remember(playList.songDataList) {
-        playList.songDataList.mapNotNull { uri ->
-            songs.firstOrNull { it.uri == uri }
-        }
+        yos.music.player.data.libraries.MusicLibrary.songsForUris(playList.songDataList)
     }
 
     Row(
@@ -1174,18 +1158,6 @@ private fun PlayListContextMenuDivider(color: Color)
     )
 }
 
-private fun uriStubMedia(uri: Uri) = YosMediaItem(
-    uri = uri,
-    mediaId = null, mimeType = null,
-    title = null, writer = null, compilation = null, composer = null,
-    artists = null, album = null, albumArtists = null, thumb = null,
-    trackNumber = null, discNumber = null, genre = null,
-    recordingDay = null, recordingMonth = null, recordingYear = null,
-    releaseYear = null, artistId = null, albumId = null, genreId = null,
-    author = null, addDate = null, duration = 0L,
-    modifiedDate = null, cdTrackNumber = null,
-)
-
 @Stable
 private enum class PlayListType {
     Add, Favorite
@@ -1416,13 +1388,9 @@ private fun LazyItemScope.PinnedAwarePlayListItem(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Resolve the playlist's URIs to YosMediaItem for the
-        // auto-collage fallback. Cheap — same lookup performed each
-        // time the row recomposes; with a few hundred songs in the
-        // library this is sub-millisecond.
+        // auto-collage fallback (hash lookups via the library index).
         val songsInPlaylist = androidx.compose.runtime.remember(playList.songDataList) {
-            playList.songDataList.mapNotNull { uri ->
-                yos.music.player.data.libraries.MusicLibrary.songs.firstOrNull { it.uri == uri }
-            }
+            yos.music.player.data.libraries.MusicLibrary.songsForUris(playList.songDataList)
         }
         val coverContext = LocalContext.current
         Box(modifier = Modifier.size(64.dp)) {

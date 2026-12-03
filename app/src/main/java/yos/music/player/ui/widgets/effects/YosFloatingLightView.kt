@@ -34,7 +34,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil.ImageLoader
+import coil.imageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.flaviofaria.kenburnsview.KenBurnsView
@@ -67,7 +67,8 @@ fun YosFloatingLight(
     }
 
     val context = LocalContext.current
-    val imageLoader = ImageLoader(context)
+    // App-wide singleton; creating an ImageLoader per composition is expensive.
+    val imageLoader = context.imageLoader
     YosWrapper {
         LaunchedEffect(album()) {
             if (album() == null) return@LaunchedEffect
@@ -84,7 +85,6 @@ fun YosFloatingLight(
                     ).toDrawable(context.resources)
                     thisBitmap.recycle()
                 }
-                imageLoader.shutdown()
             }
         }
     }
