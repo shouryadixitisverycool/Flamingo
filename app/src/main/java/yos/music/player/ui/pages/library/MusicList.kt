@@ -1226,7 +1226,7 @@ private fun MusicListRow(
             if (subtitleText != null) {
                 Text(
                     text = subtitleText,
-                    modifier = Modifier.alpha(0.5f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 13.sp,

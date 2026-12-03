@@ -87,6 +87,7 @@ import yos.music.player.data.libraries.thumb
 import yos.music.player.data.libraries.uri
 import yos.music.player.data.objects.MainViewModelObject
 import yos.music.player.data.objects.MediaViewModelObject
+import yos.music.player.ui.widgets.effects.ResolvedArtworkCache
 
 @Stable
 object MediaController {
@@ -1142,6 +1143,13 @@ class YosPlaybackService : MediaSessionService() {
                 .precision(Precision.INEXACT)
                 .build()
         )
+        val uri = artwork as? android.net.Uri
+        if (uri != null) {
+            serviceScope.launch(Dispatchers.Default) {
+                val highQuality = SettingsLibrary.NowplayingBackgroundEffect
+                runCatching { ResolvedArtworkCache.prewarm(this@YosPlaybackService, uri, highQuality) }
+            }
+        }
     }
 
     private fun prefetchAdjacentArtwork(player: Player) {

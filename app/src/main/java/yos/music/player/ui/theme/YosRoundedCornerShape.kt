@@ -68,10 +68,15 @@ class YosRoundedCornerShape(
         Path().apply {
             val width = mSize?.width ?: size.width
             val height = mSize?.height ?: size.height
-            val (aa1, bb1, cc1, dd1, ee1, ff1, gg1) = calcCoordinates(topStart)
-            val (aa2, bb2, cc2, dd2, ee2, ff2, gg2) = calcCoordinates(bottomStart)
-            val (aa3, bb3, cc3, dd3, ee3, ff3, gg3) = calcCoordinates(bottomEnd)
-            val (aa4, bb4, cc4, dd4, ee4, ff4, gg4) = calcCoordinates(topEnd)
+            val uniform = topStart == bottomStart && topStart == bottomEnd && topStart == topEnd
+            val c1 = calcCoordinates(topStart)
+            val c2 = if (uniform) c1 else calcCoordinates(bottomStart)
+            val c3 = if (uniform) c1 else calcCoordinates(bottomEnd)
+            val c4 = if (uniform) c1 else calcCoordinates(topEnd)
+            val (aa1, bb1, cc1, dd1, ee1, ff1, gg1) = c1
+            val (aa2, bb2, cc2, dd2, ee2, ff2, gg2) = c2
+            val (aa3, bb3, cc3, dd3, ee3, ff3, gg3) = c3
+            val (aa4, bb4, cc4, dd4, ee4, ff4, gg4) = c4
 
             moveTo(aa1, 0f)
             if (topStart != 0f) {
@@ -148,8 +153,31 @@ class YosRoundedCornerShape(
         topStart = topStart,
         topEnd = topEnd,
         bottomStart = bottomStart,
-        bottomEnd = bottomEnd
+        bottomEnd = bottomEnd,
+        n = n,
+        mSize = mSize
     )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is YosRoundedCornerShape) return false
+        return topStart == other.topStart &&
+            topEnd == other.topEnd &&
+            bottomEnd == other.bottomEnd &&
+            bottomStart == other.bottomStart &&
+            n == other.n &&
+            mSize == other.mSize
+    }
+
+    override fun hashCode(): Int {
+        var result = topStart.hashCode()
+        result = 31 * result + topEnd.hashCode()
+        result = 31 * result + bottomEnd.hashCode()
+        result = 31 * result + bottomStart.hashCode()
+        result = 31 * result + n.hashCode()
+        result = 31 * result + (mSize?.hashCode() ?: 0)
+        return result
+    }
 }
 
 operator fun FloatArray.component6(): Float = this[5]
