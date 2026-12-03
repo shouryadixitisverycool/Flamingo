@@ -91,8 +91,8 @@ internal val DefaultParabolaScrollEasing: (currentOffset: Float, newOffset: Floa
         }
     }
 
-internal const val OutBoundSpringStiff = 150f
-internal const val OutBoundSpringDamp = 0.86f
+internal const val OutBoundSpringStiff = 340f
+internal const val OutBoundSpringDamp = 0.88f
 
 /**
  * @see overScrollOutOfBound

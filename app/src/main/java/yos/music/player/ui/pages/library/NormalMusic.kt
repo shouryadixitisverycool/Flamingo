@@ -266,7 +266,8 @@ fun NormalMusic(navController: NavController) {
             val scope = rememberCoroutineScope()
 
             val expanded = remember { mutableStateOf(false) }
-            val buttonPosition = remember { mutableStateOf(Offset.Zero) }
+            val buttonPositionRef = remember { object { var value: Offset = Offset.Zero } }
+            val menuAnchorPosition = remember { mutableStateOf(Offset.Zero) }
 
             // PRD §5.2: when viewing a playlist, the 3-dot icon opens
             // the new bottom-sheet menu instead of the FloatingMenu
@@ -290,7 +291,7 @@ fun NormalMusic(navController: NavController) {
                     YosWrapper {
                         FloatingMenu({ expanded.value }, {
                             expanded.value = it
-                        }, buttonPosition.value)
+                        }, menuAnchorPosition.value)
                     }
                 } else {
                     val context = LocalContext.current
@@ -307,7 +308,7 @@ fun NormalMusic(navController: NavController) {
 
                     FloatingMenu({ overflowSheetOpen.value }, {
                         overflowSheetOpen.value = it
-                    }, buttonPosition.value) {
+                    }, menuAnchorPosition.value) {
                         val accent = MaterialTheme.colorScheme.primary
                         FloatingMenuItem(
                             label = stringResource(R.string.playlist_overflow_sort_by),
@@ -516,9 +517,10 @@ fun NormalMusic(navController: NavController) {
                         },
                         topBarSecondActionContentDescription = stringResource(id = R.string.playlist_overflow_more_cd),
                         onTopBarSecondActionPositioned = {
-                            buttonPosition.value = it
+                            buttonPositionRef.value = it
                         },
                         onTopBarSecondActionClick = {
+                            menuAnchorPosition.value = buttonPositionRef.value
                             sortExpanded.value = false
                             addToPlaylistExpanded.value = false
                             overflowSheetOpen.value = true
@@ -688,12 +690,11 @@ fun NormalMusic(navController: NavController) {
                         rightBarIcon = {
                             TitleBarIcon(
                                 modifier = Modifier.onGloballyPositioned {
-                                    if (buttonPosition.value.y == 0f) {
-                                        buttonPosition.value = it.localToRoot(Offset.Zero)
-                                    }
+                                    buttonPositionRef.value = it.localToRoot(Offset.Zero)
                                 },
                                 icon = Icons.Rounded.MoreHoriz,
                                 onBack = {
+                                    menuAnchorPosition.value = buttonPositionRef.value
                                     expanded.value = true
                                 },
                             )

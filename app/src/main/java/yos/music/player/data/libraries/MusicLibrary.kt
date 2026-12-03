@@ -25,7 +25,7 @@ import uk.akane.libphonograph.constructor.ItemConstructor
 import uk.akane.libphonograph.reader.Reader
 import uk.akane.libphonograph.reader.ReaderConfiguration
 import uk.akane.libphonograph.reader.ReaderResult
-import yos.music.player.UriTypeAdapter
+import yos.music.player.AppGson
 import yos.music.player.code.MediaController
 import yos.music.player.data.NormalSaver
 import yos.music.player.data.SongListSaver
@@ -108,7 +108,7 @@ object MusicLibrary {
     private const val playListKey = "yos_play_list_v1"
     private const val playStatusKey = "yos_player_play_status"
 
-    private val gson by lazy { GsonBuilder().registerTypeAdapter(Uri::class.java, UriTypeAdapter()).create() }
+    private val gson get() = AppGson.instance
     private val mmkv by lazy { MMKV.mmkvWithID(mmkvID) }
 
     var hideSongs by mutableDataSaverListStateOf(
