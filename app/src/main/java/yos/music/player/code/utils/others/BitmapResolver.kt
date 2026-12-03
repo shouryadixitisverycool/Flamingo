@@ -22,9 +22,7 @@ object BitmapResolver {
         val squareBitmap = Bitmap.createBitmap(bitmap, xOffset, yOffset, size, size)
 
         if (size > px) {
-            val scaleFactor = size / px
-            val scaledSize = size / scaleFactor
-            compressedBitmap = Bitmap.createScaledBitmap(squareBitmap, scaledSize, scaledSize, true)
+            compressedBitmap = Bitmap.createScaledBitmap(squareBitmap, px, px, true)
         }
 
         val config = Bitmap.Config.RGB_565

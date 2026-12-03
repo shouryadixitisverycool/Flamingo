@@ -14,9 +14,6 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import com.google.gson.stream.JsonWriter
 import com.tencent.mmkv.MMKV
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.Folder
 import yos.music.player.data.libraries.MusicLibrary
@@ -57,7 +54,6 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
                     .maxSizePercent(0.03)
                     .build()
             }
-            .allowRgb565(true)
             .crossfade(false)
             .respectCacheHeaders(false)
             .build()

@@ -1,9 +1,9 @@
 package yos.music.player.ui.widgets.basic
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.BlendMode
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -68,6 +68,7 @@ private class MenuBlurView(
     private val backgroundWindow: Window?,
     private val fallbackColor: Int,
 ) : View(context) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundLocation = IntArray(2)
     private val viewLocation = IntArray(2)
     private val drawDestRect = Rect()
@@ -79,6 +80,8 @@ private class MenuBlurView(
         AndroidColor.blue(fallbackColor),
     )
     private var snapshot: Bitmap? = null
+    private var snapshotAlpha: Int = 255
+    private var fadeAnimator: ValueAnimator? = null
     private val captureRunnable = Runnable { captureBackground() }
 
     override fun onAttachedToWindow() {
@@ -90,6 +93,8 @@ private class MenuBlurView(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(captureRunnable)
+        fadeAnimator?.cancel()
+        fadeAnimator = null
         snapshot?.recycle()
         snapshot = null
         super.onDetachedFromWindow()
@@ -102,14 +107,26 @@ private class MenuBlurView(
             return
         }
 
+        if (snapshotAlpha < 255) {
+            canvas.drawColor(fallbackColor)
+        }
         drawDestRect.set(0, 0, width, height)
+        bitmapPaint.alpha = snapshotAlpha
         canvas.drawBitmap(
             bitmap,
             null,
             drawDestRect,
             bitmapPaint,
         )
-        canvas.drawColor(overlayColor, BlendMode.SRC_OVER)
+        val blendedOverlayAlpha = (0x70 * snapshotAlpha) / 255
+        canvas.drawColor(
+            AndroidColor.argb(
+                blendedOverlayAlpha,
+                AndroidColor.red(overlayColor),
+                AndroidColor.green(overlayColor),
+                AndroidColor.blue(overlayColor),
+            )
+        )
     }
 
     private fun captureBackground() {
@@ -138,17 +155,26 @@ private class MenuBlurView(
             menuBlurExecutor.execute {
                 val blurred = BitmapResolver.blurBitmap(bitmap, 12)
                 bitmap.recycle()
-                post {
+                mainHandler.post {
                     if (isAttachedToWindow) {
+                        fadeAnimator?.cancel()
                         snapshot?.recycle()
                         snapshot = blurred
-                        invalidate()
+                        snapshotAlpha = 0
+                        fadeAnimator = ValueAnimator.ofInt(0, 255).apply {
+                            duration = 80L
+                            addUpdateListener { anim ->
+                                snapshotAlpha = anim.animatedValue as Int
+                                invalidate()
+                            }
+                            start()
+                        }
                     } else {
                         blurred.recycle()
                     }
                 }
             }
-        }, Handler(Looper.getMainLooper()))
+        }, mainHandler)
     }
 }
 
