@@ -35,8 +35,15 @@ object ListenStatsManager
     private var cachedStatsEvents: List<ListenStatsEvent>? = null
     private var cachedLibraryIndex: StatsLibraryIndex? = null
 
+    // Every later change updates statsEvents first and then writes it, so after the first
+    // load memory is the source of truth. MainActivity calls loadEvents on every create;
+    // reloading then could replace a commit made while the read waited with an older list.
+    @Volatile
+    private var eventsLoaded = false
+
     suspend fun loadEvents()
     {
+        if (eventsLoaded) {return}
         // Read through the writer's queue: a commit queued just before must land first,
         // or this would reload the older list and later write it back over the commit.
         val (loadedEvents, pendingEvents) = MediaController.readPersisted {
@@ -59,6 +66,7 @@ object ListenStatsManager
             statsEvents.value = loadedEvents
             invalidateStatsCache()
         }
+        eventsLoaded = true
     }
 
     private fun decodeEventList(storageKey: String): List<ListenStatsEvent>

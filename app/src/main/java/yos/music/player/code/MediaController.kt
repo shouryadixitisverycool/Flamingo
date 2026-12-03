@@ -48,18 +48,18 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
@@ -1427,7 +1427,8 @@ class YosPlaybackService : MediaSessionService() {
                                         val audioInfo = AudioMetadataUtils.getQualityInfos(thisPath)
                                         if (resolvedSamplingRate == 0) {
                                             resolvedSamplingRate = audioInfo.second
-                                        } else {
+                                        }
+                                        if (resolvedBitrate == 0) {
                                             resolvedBitrate = audioInfo.first
                                         }
                                     }
@@ -1602,17 +1603,18 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // A save requested in the last 200 ms hasn't reached the writer yet. Run it now,
+        // while the controller is still connected; later it would read position 0.
+        // Checked first, so it doesn't depend on which scope saveJob runs in.
+        val savePending = saveJob?.isActive == true
+        saveJob?.cancel()
+        if (savePending) saveData()
         serviceScope.cancel()
         yos.music.player.code.MediaController.stopStatusBarLyricUpdater()
         listenHistoryTracker?.stop()
         listenHistoryTracker = null
         listenStatsTracker?.stop()
         listenStatsTracker = null
-        // A save requested in the last 200 ms hasn't reached the writer yet. Run it now,
-        // while the controller is still connected; later it would read position 0.
-        val savePending = saveJob?.isActive == true
-        saveJob?.cancel()
-        if (savePending) saveData()
         // Queue, history and stats writes were synchronous before they moved to the
         // background writer; finish the queued ones before the process can go away.
         yos.music.player.code.MediaController.flushPersist()

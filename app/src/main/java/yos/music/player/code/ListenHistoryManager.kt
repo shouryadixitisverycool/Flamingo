@@ -25,8 +25,14 @@ object ListenHistoryManager
 
     private val mmkv by lazy { MMKV.mmkvWithID(MMKV_ID) }
 
+    // Every later change updates recentlyPlayedSongs first and then writes it, so after the
+    // first load memory is the source of truth; see ListenStatsManager.loadEvents.
+    @Volatile
+    private var historyLoaded = false
+
     suspend fun loadHistory()
     {
+        if (historyLoaded) {return}
         // Read through the writer's queue so a play recorded just before lands first.
         val loadedHistory = MediaController.readPersisted {
             val json = mmkv.decodeString(HISTORY_KEY) ?: return@readPersisted null
@@ -36,6 +42,7 @@ object ListenHistoryManager
             }.getOrNull()
         }
         if (loadedHistory != null) {recentlyPlayedSongs.value = loadedHistory}
+        historyLoaded = true
     }
 
     fun recordPlay(song: YosMediaItem)
