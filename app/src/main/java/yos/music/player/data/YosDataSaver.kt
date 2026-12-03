@@ -6,18 +6,21 @@ import com.tencent.mmkv.MMKV
 
 // Refer to https://github.com/FunnySaltyFish/ComposeDataSaver
 
+// Lazy so the first settings read doesn't also open (mmap + CRC check) the large
+// song-list and playlist MMKV files. Top-level vals in one file share one initializer.
+
 @Stable
 enum class DataType {
     NORMAL, SONG_LIST, SETTINGS, PLAY_LIST
 }
 
-val NormalSaver = YosDataSaver(DataType.NORMAL)
+val NormalSaver by lazy { YosDataSaver(DataType.NORMAL) }
 // 通用数据存储，如隐藏的文件夹列表
-val SongListSaver = YosDataSaver(DataType.SONG_LIST)
+val SongListSaver by lazy { YosDataSaver(DataType.SONG_LIST) }
 // 歌曲、隐藏的歌曲、所有文件夹
-val SettingsSaver = YosDataSaver(DataType.SETTINGS)
+val SettingsSaver by lazy { YosDataSaver(DataType.SETTINGS) }
 // 存储设置数据
-val PlayListSaver = YosDataSaver(DataType.PLAY_LIST)
+val PlayListSaver by lazy { YosDataSaver(DataType.PLAY_LIST) }
 // 歌曲列表 V2、喜爱的歌曲列表
 // 歌曲列表 V1 位于 YosPlayerCore
 

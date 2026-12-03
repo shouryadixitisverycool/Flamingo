@@ -196,6 +196,7 @@ object ListenStatsManager
 
     private fun persistEventsAsync(allEvents: List<ListenStatsEvent>)
     {
-        CoroutineScope(Dispatchers.IO).launch { persistEvents(allEvents) }
+        // Ordered single writer, so an older list can't overwrite a newer one.
+        MediaController.persist { persistEvents(allEvents) }
     }
 }

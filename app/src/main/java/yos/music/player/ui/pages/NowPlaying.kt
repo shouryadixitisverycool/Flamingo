@@ -75,7 +75,6 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderPositions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,15 +101,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -120,10 +118,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastMap
 import androidx.compose.ui.zIndex
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -185,7 +185,6 @@ import yos.music.player.ui.widgets.basic.SheetAnimatedContent
 import yos.music.player.ui.widgets.basic.SheetNavigationBackward
 import yos.music.player.ui.widgets.basic.SheetNavigationForward
 import yos.music.player.ui.widgets.basic.ActionSheetBody
-import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverState
 import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverOverlay
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.YosBottomSheetDialog
@@ -247,17 +246,22 @@ private fun resolveQueueReorderTarget(
     return null
 }
 
-private fun queueItemKey(
+/**
+ * Keys for every item of a queue section, in order. The key of item i is
+ * "$sectionKey:$uri:$mediaId:$n", where n counts the items in 0..i with the same uri and
+ * mediaId, so duplicate songs still get unique, stable keys. Computed in one O(n) pass.
+ */
+private fun queueItemKeys(
     sectionKey: String,
-    music: YosMediaItem,
-    index: Int,
     sectionItems: List<YosMediaItem>,
-): String {
-    val duplicateOrdinal = sectionItems
-        .take(index + 1)
-        .count { it.uri == music.uri && it.mediaId == music.mediaId }
-
-    return "$sectionKey:${music.uri}:${music.mediaId}:$duplicateOrdinal"
+): List<String> {
+    val seen = HashMap<Pair<Uri?, String?>, Int>(sectionItems.size)
+    return sectionItems.map { music ->
+        val identity = music.uri to music.mediaId
+        val duplicateOrdinal = (seen[identity] ?: 0) + 1
+        seen[identity] = duplicateOrdinal
+        "$sectionKey:${music.uri}:${music.mediaId}:$duplicateOrdinal"
+    }
 }
 
 @ExperimentalSharedTransitionApi
@@ -273,6 +277,9 @@ fun NowPlaying(
     nowPageLambda: () -> String,
     showNowPlaying: () -> Boolean,
     showMiniPlayer: () -> Boolean,
+    // True while any part of the sheet is on screen, including mid-drag. showNowPlaying
+    // only turns true past 70% open, which is too late for the lyric clock.
+    isSheetVisible: () -> Boolean = showNowPlaying,
     nowPageOnChanged: (String) -> Unit
 ) =
     Surface(
@@ -293,14 +300,14 @@ fun NowPlaying(
         val thisMusicPlaying = remember("NowPlaying_thisMusicPlaying") {
             musicPlaying
         }
+        // Only read inside lambdas below. Reading playback/page state here would recompose the
+        // whole Now Playing tree on every play/pause, track change and page switch.
         val lifecycleState = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-        val animatedAlbumCoverState = rememberAnimatedAlbumCoverState(
-            music = thisMusicPlaying.value,
-            isPlaying = isPlayingStatusLambda(),
-            active = nowPageLambda() == Album &&
+        val animatedAlbumCoverActive = {
+            nowPageLambda() == Album &&
                 showNowPlaying() &&
                 lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
-        )
+        }
 
         val lastClickTime = rememberSaveable(key = "NowPlaying_lastClickTime") {
             mutableLongStateOf(0L)
@@ -323,13 +330,22 @@ fun NowPlaying(
 
         // 触摸超时
         YosWrapper {
-            LaunchedEffect(showControl.value, nowPageLambda(), lastClickTime.longValue) {
+            // lastClickTime is deliberately not a key: it is written on every slider drag event,
+            // and relaunching per event is wasteful. Instead the timer re-arms itself until
+            // 2500 ms have passed since both the launch and the latest click.
+            LaunchedEffect(showControl.value, nowPageLambda()) {
                 if (nowPageLambda() != Lyric && !showControl.value) {
                     showControl.value = true
                 }
                 if (showControl.value) {
                     val time = 2500L
-                    delay(time)
+                    val launchTime = TimeUtils.getNowMills()
+                    while (true) {
+                        val base = maxOf(launchTime, lastClickTime.longValue)
+                        val remaining = base + time - TimeUtils.getNowMills()
+                        if (remaining <= 0L) break
+                        delay(remaining)
+                    }
                     withContext(Dispatchers.Main) {
                         if (TimeUtils.getNowMills() - lastClickTime.longValue >= time && nowPageLambda() == Lyric) {
                             showControl.value = false
@@ -404,6 +420,15 @@ fun NowPlaying(
                         isTtmlLyrics = { isTtmlLyrics.value },
                         weightLambda = { showControl.value },
                         translationLambda = { translation.value },
+                        // Lyric is always composed (faded by alpha); only tick the lyric clock
+                        // at frame rate while it can actually be seen, including its fade-out
+                        // and while the sheet is being dragged. STARTED, not RESUMED, so it
+                        // keeps full rate behind transient dialogs.
+                        liveTimeActiveLambda = {
+                            (nowPageLambda() == Lyric || alphaAnim.value != 0f) &&
+                                isSheetVisible() &&
+                                lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+                        },
                         onBackClick = {
                             showControl.value = true
                             lastClickTime.longValue =
@@ -469,7 +494,7 @@ fun NowPlaying(
                                                     visible = isVisible
                                                 ),
                                                 music = { thisMusicPlaying.value },
-                                                animatedAlbumCoverState = animatedAlbumCoverState,
+                                                animatedAlbumCoverActive = animatedAlbumCoverActive,
                                                 isPlaying = isPlayingStatusLambda
                                             )
                                             AnimatedContent(
@@ -773,7 +798,7 @@ fun NowPlaying(
 private fun ColumnScope.Album(
     modifier: Modifier,
     music: () -> YosMediaItem?,
-    animatedAlbumCoverState: AnimatedAlbumCoverState,
+    animatedAlbumCoverActive: () -> Boolean,
     isPlaying: () -> Boolean
 ) = Box(
     Modifier
@@ -797,8 +822,13 @@ private fun ColumnScope.Album(
         visibilityThreshold = 0.001f
     )
 
+    val animatedAlbumCoverState = rememberAnimatedAlbumCoverState(
+        music = music(),
+        isPlaying = isPlaying(),
+        active = animatedAlbumCoverActive()
+    )
+
     YosWrapper {
-        val dp = (7 + (27 * scale.value)).dp
         ShadowImageWithCache(
             dataLambda = { music()?.thumb }, contentDescription = null, modifier = Modifier
                 .fillMaxWidth()
@@ -807,7 +837,22 @@ private fun ColumnScope.Album(
                     // scaleX = scale.value
                     // scaleY = scale.value
                 }
-                .padding(start = dp, end = dp, bottom = dp)
+                // Same as padding(start = dp, end = dp, bottom = dp) with
+                // dp = 7 + 27 * scale, but reads the animation during layout instead of
+                // recomposing every frame.
+                .layout { measurable, constraints ->
+                    val dp = (7 + (27 * scale.value)).dp
+                    val startPx = dp.roundToPx()
+                    val endPx = dp.roundToPx()
+                    val bottomPx = dp.roundToPx()
+                    val horizontal = startPx + endPx
+                    val placeable = measurable.measure(constraints.offset(-horizontal, -bottomPx))
+                    val width = constraints.constrainWidth(placeable.width + horizontal)
+                    val height = constraints.constrainHeight(placeable.height + bottomPx)
+                    layout(width, height) {
+                        placeable.placeRelative(startPx, 0)
+                    }
+                }
                 .then(modifier),
             imageQuality = ImageQuality.RAW,
             shadowOverlay = true,
@@ -1030,6 +1075,8 @@ private fun PlayingList(
                 )
                 val nextInQueue = nextInQueueList.value
                 val upNext = musicList.value ?: emptyList()
+                val nextInQueueKeys = remember(nextInQueue) { queueItemKeys("next", nextInQueue) }
+                val upNextKeys = remember(upNext) { queueItemKeys("up", upNext) }
                 var draggingQueueItemKey by remember {
                     mutableStateOf<String?>(null)
                 }
@@ -1066,30 +1113,31 @@ private fun PlayingList(
                                 compositingStrategy = CompositingStrategy.Offscreen
                             }
                             .drawWithCache {
-                                onDrawWithContent {
-                                    val colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Transparent
-                                    )
+                                val colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Black,
+                                    Color.Transparent
+                                )
+                                val fadeBrush = Brush.verticalGradient(colors)
 
+                                onDrawWithContent {
                                     drawContent()
 
                                     drawRect(
-                                        brush = Brush.verticalGradient(colors),
+                                        brush = fadeBrush,
                                         blendMode = BlendMode.DstIn
                                     )
                                 }
@@ -1112,9 +1160,9 @@ private fun PlayingList(
 
                                 itemsIndexed(
                                     nextInQueue,
-                                    key = { indexOfMusic, music -> queueItemKey("next", music, indexOfMusic, nextInQueue) }
+                                    key = { indexOfMusic, _ -> nextInQueueKeys[indexOfMusic] }
                                 ) { indexOfMusic, music ->
-                                    val itemKey = queueItemKey("next", music, indexOfMusic, nextInQueue)
+                                    val itemKey = nextInQueueKeys[indexOfMusic]
 
                                     ReorderableItem(reorderableState, key = itemKey) { isDragging ->
                                         QueueMusicListItem(
@@ -1154,9 +1202,9 @@ private fun PlayingList(
 
                                 itemsIndexed(
                                     upNext,
-                                    key = { indexOfMusic, music -> queueItemKey("up", music, indexOfMusic, upNext) }
+                                    key = { indexOfMusic, _ -> upNextKeys[indexOfMusic] }
                                 ) { indexOfMusic, music ->
-                                    val itemKey = queueItemKey("up", music, indexOfMusic, upNext)
+                                    val itemKey = upNextKeys[indexOfMusic]
 
                                     ReorderableItem(reorderableState, key = itemKey) { isDragging ->
                                         QueueMusicListItem(
@@ -1513,7 +1561,6 @@ private fun SmallMusicListItem(
                 .padding(horizontal = 30.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            println("重组：播放界面歌曲列表 ${music.title}")
             ShadowImageWithCache(
                 dataLambda = { music.thumb },
                 contentDescription = null,
@@ -1575,6 +1622,7 @@ private fun Lyric(
     isTtmlLyrics: () -> Boolean,
     weightLambda: () -> Boolean,
     translationLambda: () -> Boolean,
+    liveTimeActiveLambda: () -> Boolean,
     mainViewModel: MainViewModel,
     mediaViewModel: MediaViewModel,
     onBackClick: () -> Unit
@@ -1599,6 +1647,7 @@ private fun Lyric(
                 liveTimeLambda = {
                     (mediaControl?.currentPosition ?: 0).toInt()
                 },
+                liveTimeActiveLambda = liveTimeActiveLambda,
                 mediaEvent = object : YosMediaEvent {
                     override fun onSeek(position: Int) {
                         mediaControl?.seekTo(position.toLong())
@@ -1613,64 +1662,76 @@ private fun Lyric(
                 ),
                 weightLambda = weightLambda,
                 modifier = Modifier.drawWithCache {
+                    // Built once per size / weight change instead of on every frame.
+                    // weightLambda() is read here so the cache rebuilds when it flips.
+                    val overlayPaint = Paint().apply {
+                        blendMode = BlendMode.Plus
+                    }
+                    val rect = Rect(0f, 0f, size.width, size.height)
+
+                    val colors = if (weightLambda()) {
+                        listOf(
+                            Color.Transparent,
+                            Color(0x59000000),
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color(0x59000000),
+                            Color(0x21000000),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Transparent
+                        )
+                    } else {
+                        listOf(
+                            Color.Transparent,
+                            Color(0x59000000),
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            /*Color(0xD9000000),
+                            Color(0xA6000000),
+                            Color(0x73000000),
+                            Color(0x59000000),
+                            Color(0x3F000000),
+                            Color(0x21000000),
+                            Color(0x0C000000),*/
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black
+                        )
+                    }
+
+                    val fadeBrush = Brush.verticalGradient(colors)
+
                     onDrawWithContent {
-                        val overlayPaint = Paint().apply {
-                            blendMode = BlendMode.Plus
-                        }
-                        val rect = Rect(0f, 0f, size.width, size.height)
                         val canvas = this.drawContext.canvas
 
                         canvas.saveLayer(rect, overlayPaint)
 
-                        val colors = if (weightLambda()) {
-                            listOf(
-                                Color.Transparent,
-                                Color(0x59000000),
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color(0x59000000),
-                                Color(0x21000000),
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Transparent
-                            )
-                        } else {
-                            listOf(
-                                Color.Transparent,
-                                Color(0x59000000),
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black,
-                                Color.Black
-                            )
-                        }
-
                         drawContent()
 
                         drawRect(
-                            brush = Brush.verticalGradient(colors),
+                            brush = fadeBrush,
                             blendMode = BlendMode.DstIn
                         )
 
@@ -2423,9 +2484,9 @@ private fun PlayerControl(
                         },
                         track = {
                             Track(
-                                sliderPositions = SliderPositions(
-                                    initialActiveRange = 0f..(sliderPosition.floatValue / playingDuration.longValue)
-                                ), height = 7.dp
+                                activeFraction = {
+                                    sliderPosition.floatValue / playingDuration.longValue
+                                }, height = 7.dp
                             )
                         }
                     )
@@ -2744,9 +2805,7 @@ private fun VolumeSlider(context: Context, onSlider: () -> Unit) {
                 },
                 track = {
                     Track(
-                        sliderPositions = SliderPositions(
-                            initialActiveRange = 0f..animatedProgress.value
-                        ), height = 7.dp
+                        activeFraction = { animatedProgress.value }, height = 7.dp
                     )
                 },
                 onValueChangeFinished = {
@@ -2763,16 +2822,18 @@ private fun VolumeSlider(context: Context, onSlider: () -> Unit) {
     }
 }
 
+/**
+ * Slider track. [activeFraction] is read only while drawing, so progress updates redraw the
+ * Canvas instead of recomposing it. The active range always starts at 0 and there are no ticks.
+ */
 @Composable
 private fun Track(
-    sliderPositions: SliderPositions,
+    activeFraction: () -> Float,
     modifier: Modifier = Modifier,
     height: Dp
 ) = YosWrapper {
     val inactiveTrackColor = Color.White.copy(alpha = 0.5f)
     val activeTrackColor = Color.White
-    val inactiveTickColor = Color.White.copy(alpha = 0.5f)
-    val activeTickColor = Color.White
     Canvas(
         modifier
             .fillMaxWidth()
@@ -2783,7 +2844,6 @@ private fun Track(
         val sliderRight = Offset(size.width, center.y)
         val sliderStart = if (isRtl) sliderRight else sliderLeft
         val sliderEnd = if (isRtl) sliderLeft else sliderRight
-        val tickSize = 2.0.dp.toPx()
         val trackStrokeWidth = height.toPx()
         drawLine(
             inactiveTrackColor,
@@ -2794,15 +2854,11 @@ private fun Track(
         )
         val sliderValueEnd = Offset(
             sliderStart.x +
-                    (sliderEnd.x - sliderStart.x) * sliderPositions.activeRange.endInclusive,
+                    (sliderEnd.x - sliderStart.x) * activeFraction(),
             center.y
         )
 
-        val sliderValueStart = Offset(
-            sliderStart.x +
-                    (sliderEnd.x - sliderStart.x) * sliderPositions.activeRange.start,
-            center.y
-        )
+        val sliderValueStart = sliderStart
 
         drawLine(
             activeTrackColor,
@@ -2811,20 +2867,6 @@ private fun Track(
             trackStrokeWidth,
             StrokeCap.Round
         )
-        sliderPositions.tickFractions.groupBy {
-            it > sliderPositions.activeRange.endInclusive ||
-                    it < sliderPositions.activeRange.start
-        }.forEach { (outsideFraction, list) ->
-            drawPoints(
-                list.fastMap {
-                    Offset(lerp(sliderStart, sliderEnd, it).x, center.y)
-                },
-                PointMode.Points,
-                (if (outsideFraction) inactiveTickColor else activeTickColor),
-                tickSize,
-                StrokeCap.Round
-            )
-        }
     }
 }
 

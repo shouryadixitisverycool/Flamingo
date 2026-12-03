@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -106,7 +107,9 @@ fun MusicDetailPage(
         BackHandler(onBack = onSearchDismiss)
     }
 
-    val collapseProgress by remember(listState, heroHeightPx, searchModeActive) {
+    // Read only inside MusicDetailTopBar's draw lambdas and threshold
+    // derivedStateOfs, so scrolling doesn't recompose this whole page.
+    val collapseProgressState = remember(listState, heroHeightPx, searchModeActive) {
         derivedStateOf {
             when {
                 searchModeActive -> 1f
@@ -218,7 +221,7 @@ fun MusicDetailPage(
 
         MusicDetailTopBar(
             title = title,
-            collapseProgress = collapseProgress,
+            collapseProgress = { collapseProgressState.value },
             showSortButton = showSortButton,
             showSearchButton = showSearchButton,
             searchModeActive = searchModeActive,
@@ -302,7 +305,7 @@ fun MusicDetailCircleButton(
 @Composable
 private fun MusicDetailTopBar(
     title: String,
-    collapseProgress: Float,
+    collapseProgress: () -> Float,
     showSortButton: Boolean,
     showSearchButton: Boolean,
     searchModeActive: Boolean,
@@ -320,16 +323,38 @@ private fun MusicDetailTopBar(
     onTopBarSecondActionClick: (() -> Unit)?,
     onTopBarSecondActionPositioned: (Offset) -> Unit,
 ) {
-    val surfaceColor = lerp(
-        start = Color.Black.copy(alpha = 0.34f),
-        stop = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
-        fraction = collapseProgress,
-    )
-    val iconTint = lerp(
-        start = Color.White,
-        stop = MaterialTheme.colorScheme.onBackground,
-        fraction = collapseProgress,
-    )
+    // Colours that follow collapseProgress are lambdas read at draw time (or
+    // in the small TopBarIcon scope), so scrolling doesn't recompose the bar.
+    val expandedSurface = Color.Black.copy(alpha = 0.34f)
+    val collapsedSurface = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+    val surfaceColor: () -> Color = remember(collapseProgress, collapsedSurface) {
+        {
+            lerp(
+                start = expandedSurface,
+                stop = collapsedSurface,
+                fraction = collapseProgress(),
+            )
+        }
+    }
+    val onBackground = MaterialTheme.colorScheme.onBackground
+    val iconTint: () -> Color = remember(collapseProgress, onBackground) {
+        {
+            lerp(
+                start = Color.White,
+                stop = onBackground,
+                fraction = collapseProgress(),
+            )
+        }
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    val primaryTint: () -> Color = remember(primary) { { primary } }
+    val topBarBackground = MaterialTheme.colorScheme.background
+    val showTitle by remember(collapseProgress) {
+        derivedStateOf { collapseProgress() >= 0.74f }
+    }
+    val showBottomDivider by remember(collapseProgress) {
+        derivedStateOf { collapseProgress() >= 0.94f }
+    }
     val firstCustomActionIconRes = topBarFirstActionIconRes
     val secondCustomActionIconRes = topBarSecondActionIconRes
     val firstCustomActionIsMore = firstCustomActionIconRes == R.drawable.ic_action_more
@@ -343,7 +368,9 @@ private fun MusicDetailTopBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background.copy(alpha = collapseProgress * 0.96f))
+                .drawBehind {
+                    drawRect(topBarBackground.copy(alpha = collapseProgress() * 0.96f))
+                }
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
@@ -368,7 +395,7 @@ private fun MusicDetailTopBar(
                             painter = painterResource(id = firstCustomActionIconRes),
                             contentDescription = topBarFirstActionContentDescription,
                             iconTint = if (topBarFirstActionSelected) {
-                                MaterialTheme.colorScheme.primary
+                                primaryTint
                             } else {
                                 iconTint
                             },
@@ -395,7 +422,7 @@ private fun MusicDetailTopBar(
                             painter = painterResource(id = secondCustomActionIconRes),
                             contentDescription = topBarSecondActionContentDescription,
                             iconTint = if (topBarSecondActionSelected) {
-                                MaterialTheme.colorScheme.primary
+                                primaryTint
                             } else {
                                 iconTint
                             },
@@ -421,12 +448,12 @@ private fun MusicDetailTopBar(
                         painter = painterResource(id = firstCustomActionIconRes),
                         contentDescription = topBarFirstActionContentDescription,
                         surfaceColor = if (firstCustomActionIsMore) {
-                            Color.Transparent
+                            TransparentColor
                         } else {
                             surfaceColor
                         },
                         iconTint = if (topBarFirstActionSelected) {
-                            MaterialTheme.colorScheme.primary
+                            primaryTint
                         } else {
                             iconTint
                         },
@@ -512,7 +539,7 @@ private fun MusicDetailTopBar(
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = collapseProgress >= 0.74f,
+                    visible = showTitle,
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
@@ -529,7 +556,7 @@ private fun MusicDetailTopBar(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = collapseProgress >= 0.94f,
+            visible = showBottomDivider,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -537,8 +564,7 @@ private fun MusicDetailTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.5.dp)
-                    .alpha(0.12f)
-                    .background(Color.Black withNight Color.White),
+                    .background((Color.Black withNight Color.White).copy(alpha = 0.12f)),
             )
         }
     }
@@ -546,14 +572,14 @@ private fun MusicDetailTopBar(
 
 @Composable
 private fun MusicDetailTopBarActionPill(
-    surfaceColor: Color,
+    surfaceColor: () -> Color,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = Modifier
             .height(44.dp)
             .clip(YosRoundedCornerShape(18.dp))
-            .background(surfaceColor)
+            .drawBehind { drawRect(surfaceColor()) }
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -561,14 +587,35 @@ private fun MusicDetailTopBarActionPill(
 }
 
 @Composable
-private fun MusicDetailTopBarPillDivider(iconTint: Color) {
+private fun MusicDetailTopBarPillDivider(iconTint: () -> Color) {
     Spacer(
         modifier = Modifier
             .padding(vertical = 6.dp)
             .width(1.dp)
             .fillMaxHeight()
-            .alpha(0.12f)
-            .background(iconTint),
+            .drawBehind {
+                // Same as .alpha(0.12f).background(tint) for a single rect.
+                val tint = iconTint()
+                drawRect(tint.copy(alpha = tint.alpha * 0.12f))
+            },
+    )
+}
+
+private val TransparentColor: () -> Color = { Color.Transparent }
+
+/** Icon whose tint is read in its own small scope, not the caller's. */
+@Composable
+private fun TopBarIcon(
+    painter: Painter,
+    contentDescription: String?,
+    tint: () -> Color,
+    iconSize: Dp,
+) {
+    Icon(
+        painter = painter,
+        contentDescription = contentDescription,
+        tint = tint(),
+        modifier = Modifier.size(iconSize),
     )
 }
 
@@ -581,8 +628,8 @@ private fun searchTitle(title: String): String {
 private fun MusicDetailTopBarButton(
     painter: Painter,
     contentDescription: String?,
-    surfaceColor: Color,
-    iconTint: Color,
+    surfaceColor: () -> Color,
+    iconTint: () -> Color,
     iconSize: Dp = 18.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -594,7 +641,7 @@ private fun MusicDetailTopBarButton(
             .size(44.dp)
             .then(modifier)
             .clip(CircleShape)
-            .background(surfaceColor)
+            .drawBehind { drawRect(surfaceColor()) }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -605,11 +652,11 @@ private fun MusicDetailTopBarButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
+        TopBarIcon(
             painter = painter,
             contentDescription = contentDescription,
             tint = iconTint,
-            modifier = Modifier.size(iconSize),
+            iconSize = iconSize,
         )
     }
 }
@@ -618,7 +665,7 @@ private fun MusicDetailTopBarButton(
 private fun MusicDetailTopBarInlineButton(
     painter: Painter,
     contentDescription: String?,
-    iconTint: Color,
+    iconTint: () -> Color,
     iconSize: Dp = 18.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -640,11 +687,11 @@ private fun MusicDetailTopBarInlineButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
+        TopBarIcon(
             painter = painter,
             contentDescription = contentDescription,
             tint = iconTint,
-            modifier = Modifier.size(iconSize),
+            iconSize = iconSize,
         )
     }
 }

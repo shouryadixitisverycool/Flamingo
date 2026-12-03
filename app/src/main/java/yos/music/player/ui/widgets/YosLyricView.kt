@@ -22,7 +22,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,6 +52,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,11 +69,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -85,6 +89,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
@@ -92,9 +97,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
 import yos.music.player.code.utils.lrc.YosMediaEvent
 import yos.music.player.code.utils.lrc.YosUIConfig
 import yos.music.player.code.utils.others.Vibrator
@@ -125,6 +129,7 @@ fun YosLyricView(
     lineSubtitlesLambda: () -> List<String?> = { emptyList() },
     isTtmlLyricsLambda: () -> Boolean = { false },
     liveTimeLambda: () -> Int,
+    liveTimeActiveLambda: () -> Boolean = { true },
     mediaEvent: YosMediaEvent,
     translationLambda: () -> Boolean = { true },
     blurLambda: () -> Boolean = { false },
@@ -172,12 +177,14 @@ fun YosLyricView(
         val ttmlLiveTime = remember("YosLyricView_ttmlLiveTime") {
             mutableIntStateOf(liveTimeLambda())
         }
+        val liveTimeActive = rememberUpdatedState(liveTimeActiveLambda)
 
         YosWrapper {
             LaunchedEffect(isTtmlLyrics, lrcEntries) {
-                while (isTtmlLyrics) {
-                    ttmlLiveTime.intValue = liveTimeLambda()
-                    delay(10L)
+                if (isTtmlLyrics) {
+                    pumpLiveTime({ liveTimeActive.value() }) {
+                        ttmlLiveTime.intValue = liveTimeLambda()
+                    }
                 }
             }
         }
@@ -274,6 +281,14 @@ fun YosLyricView(
                 currentOffset.value - targetOffset
             }
         }
+        // Shared by every line; previously each item mapped visibleItemsInfo on every frame.
+        // Keyed on the anchor state: it is a new state object when the lyrics change.
+        val showStateAnimationShared = remember("YosLyricView_showStateAnimation", focusedLyricAnchorIndex) {
+            derivedStateOf {
+                val anchor = focusedLyricAnchorIndex.value
+                (anchor >= 0 && scrollState.layoutInfo.visibleItemsInfo.any { it.index - 1 == anchor }) && enableLyricScroll.value
+            }
+        }
         val nowFirst = remember("YosLyricView_nowFirst") {
             derivedStateOf {
                 scrollState.firstVisibleItemIndex
@@ -353,11 +368,7 @@ fun YosLyricView(
                         }
                     }
 
-                    val showStateAnimation = remember(index) {
-                        derivedStateOf {
-                            (focusedLyricAnchorIndex.value in scrollState.layoutInfo.visibleItemsInfo.map { it.index - 1 } && focusedLyricAnchorIndex.value >= 0) && enableLyricScroll.value
-                        }
-                    }
+                    val showStateAnimation = showStateAnimationShared
 
                     val isLyricEmpty = rememberSaveable(lines) {
                         mutableStateOf(
@@ -421,6 +432,7 @@ fun YosLyricView(
                                 subTextBasicColor,
                                 otherSide = otherSide,
                                 liveTimeLambda = liveTimeLambda,
+                                liveTimeActiveLambda = { liveTimeActive.value() },
                                 measurer = measurer,
                                 isLyricEmpty = { isLyricEmpty.value },
                                 nextTime = {
@@ -464,18 +476,23 @@ fun YosLyricView(
                                 derivedStateOf { !isLyricEmpty.value || isCurrent.value }
                             }
 
-                            val thisScrollDistance = if (targetItem.value != null) {
-                                (scrollDistance.value / (visibleItems.value.size)).toDp()
-                            } else {
-                                0.dp
-                            }
-
                             val thisTargetHeight = remember(index) {
                                 mutableStateOf(space)
                             }
 
+                            val lineDensity = LocalDensity.current.density
                             YosWrapper {
                                 LaunchedEffect(focusedLyricAnchorIndex.value) {
+                                    // Read here instead of in composition: the distance changes on
+                                    // every scroll frame, which used to recompose every line. The
+                                    // effect starts in the frame the anchor changes, before
+                                    // animateScrollBy moves anything, so it sees the same value.
+                                    // Same conversion as Float.toDp().
+                                    val thisScrollDistance = if (targetItem.value != null) {
+                                        ((scrollDistance.value / (visibleItems.value.size)) / lineDensity).dp
+                                    } else {
+                                        0.dp
+                                    }
                                     if (visibleItems.value.isEmpty()) {
                                         //println(mainLyric.value.text+" 未设置")
                                         return@LaunchedEffect
@@ -517,7 +534,7 @@ fun YosLyricView(
                             )
 
                             YosWrapper {
-                                Spacer(modifier = Modifier.height(offset.value))
+                                Spacer(modifier = Modifier.animatedHeight { offset.value })
                             }
                         }
                     }
@@ -710,6 +727,7 @@ fun LazyItemScope.LyricItem(
     nextTime: () -> Float,
     otherSide: Boolean,
     liveTimeLambda: () -> Int,
+    liveTimeActiveLambda: () -> Boolean = { true },
     onClick: () -> Unit
 ) {
     val viewAlign = if (otherSide) Alignment.End else Alignment.Start
@@ -738,12 +756,10 @@ fun LazyItemScope.LyricItem(
             }
         }
         if (launch.value) {
+            val active = rememberUpdatedState(liveTimeActiveLambda)
             LaunchedEffect(Unit) {
-                while (true) {
-                    withContext(Dispatchers.Main) {
-                        liveTime.intValue = liveTimeLambda()
-                    }
-                    delay(10L)
+                pumpLiveTime({ active.value() }) {
+                    liveTime.intValue = liveTimeLambda()
                 }
             }
         }
@@ -1016,135 +1032,108 @@ fun LazyItemScope.LyricItem(
                                         }
 
                                         // 以下为逐字处理
+                                        // Glyph layouts and positions only depend on the text and
+                                        // layout, so they are built once here. Everything that
+                                        // depends on liveTime is computed while drawing, so the
+                                        // cache isn't rebuilt on every clock tick.
+
+                                        val charStyle = if (otherSide) MainTextStyle.copy(
+                                            textAlign = TextAlign.End
+                                        ) else MainTextStyle
+                                        val totalLength = mainLyric.sumOf { it.second.length }
 
                                         var sum = 0
-                                        var lastTime = 0f
-
-                                        val wordsToDraw = arrayListOf<DrawWord>()
-
-                                        var averageTime = 0f
-
-                                        lastTime = mainLyric.first().first
+                                        var lastTime = mainLyric.first().first
+                                        val groupsToDraw = arrayListOf<DrawWordGroup>()
 
                                         mainLyric.fastForEachIndexed { wordIndex, word ->
-
-                                            //println(word.second + "：" + sum.coerceAtMost(mainLyric.sumOf { it.second.length } - 1).coerceAtLeast(0) + "，共 "+ mainLyric.sumOf { it.second.length })
-
-                                            // 新逻辑
-
                                             val thisWord = word.second
 
                                             if (thisWord.isEmpty()) {
                                                 return@fastForEachIndexed
                                             }
 
-                                            averageTime = (word.first - lastTime) / thisWord.length
+                                            val averageTime = (word.first - lastTime) / thisWord.length
 
                                             val thisWordGroupLastTime = if (wordIndex - 1 < 0) {
                                                 mainLyric.first().first
                                             } else {
                                                 mainLyric[(wordIndex - 1)].first
                                             }
-                                            val groupPercent =
-                                                if ((word.first - thisWordGroupLastTime) == 0f) {
-                                                    0f
-                                                } else {
-                                                    ((liveTime.intValue - thisWordGroupLastTime).coerceAtLeast(
-                                                        0f
-                                                    ) / (word.first - thisWordGroupLastTime)).coerceIn(
-                                                        0f,
-                                                        1f
-                                                    )
-                                                }
-                                            val easedPercent = easing.transform(groupPercent.coerceIn(
-                                                0f,
-                                                1f
-                                            ))
-                                            val topLeftWeight = 4 * easedPercent
 
+                                            val chars = ArrayList<DrawChar>(thisWord.length)
                                             thisWord.forEach { char ->
-
-                                                //println("$char：$lastTime to ${lastTime + averageTime}")
-
                                                 val charWord = char.toString()
 
                                                 val layout = measurer.measure(
                                                     text = charWord,
-                                                    style = if (otherSide) MainTextStyle.copy(
-                                                        textAlign = TextAlign.End
-                                                    ) else MainTextStyle,
+                                                    style = charStyle,
                                                     constraints = measureResult.layoutInput.constraints
                                                 )
 
-                                                val thisWordLastTime = lastTime
-                                                val thisWordAverageTime = averageTime
-
-                                                wordsToDraw += DrawWord(
-                                                    time = lastTime + averageTime,
-                                                    word = charWord,
+                                                chars += DrawChar(
                                                     layout = layout,
-                                                    topLeft = measureResult.getBoundingBox(sum.coerceAtMost(
-                                                        mainLyric.sumOf { it.second.length } - 1)
-                                                        .coerceAtLeast(0)).topLeft.minus(
+                                                    topLeft = measureResult.getBoundingBox(
+                                                        sum.coerceAtMost(totalLength - 1)
+                                                            .coerceAtLeast(0)
+                                                    ).topLeft,
+                                                    startTime = lastTime,
+                                                    averageTime = averageTime
+                                                )
+                                                sum += charWord.length
+                                                lastTime += averageTime
+                                            }
+
+                                            groupsToDraw += DrawWordGroup(
+                                                startTime = thisWordGroupLastTime,
+                                                endTime = word.first,
+                                                isSpace = thisWord == " ",
+                                                chars = chars
+                                            )
+                                        }
+
+                                        onDrawBehind {
+                                            val now = liveTime.intValue
+                                            groupsToDraw.fastForEach { group ->
+                                                val groupPercent =
+                                                    if ((group.endTime - group.startTime) == 0f) {
+                                                        0f
+                                                    } else {
+                                                        ((now - group.startTime).coerceAtLeast(
+                                                            0f
+                                                        ) / (group.endTime - group.startTime)).coerceIn(
+                                                            0f,
+                                                            1f
+                                                        )
+                                                    }
+                                                val easedPercent = easing.transform(groupPercent.coerceIn(
+                                                    0f,
+                                                    1f
+                                                ))
+                                                val topLeftWeight = 4 * easedPercent
+
+                                                group.chars.fastForEach { c ->
+                                                    val brush = if (group.isSpace) {
+                                                        unfocusedSolidBrush
+                                                    } else {
+                                                        wordBrush(
+                                                            px = 0.3f,
+                                                            percent = (now - c.startTime) / c.averageTime,
+                                                            focusedColor = focusedColor,
+                                                            unfocusedColor = unfocusedColor
+                                                        )
+                                                    }
+                                                    drawText(
+                                                        textLayoutResult = c.layout,
+                                                        topLeft = c.topLeft.minus(
                                                             Offset(
                                                                 0F,
                                                                 topLeftWeight
                                                             )
-                                                            ),
-                                                    brush = { px, percent ->
-                                                        if (thisWord == " ") {
-                                                            return@DrawWord unfocusedSolidBrush
-                                                        }
-
-                                                        val beforeColor = if (percent <= -0.5f) {
-                                                            unfocusedColor
-                                                        } else {
-                                                            focusedColor
-                                                        }
-
-                                                        val afterColor = if (percent >= 1f) {
-                                                            focusedColor
-                                                        } else {
-                                                            unfocusedColor
-                                                        }
-                                                        Brush.horizontalGradient(
-                                                            0f to beforeColor,
-                                                            (percent - px).coerceIn(
-                                                                0f,
-                                                                1f
-                                                            ) to beforeColor,
-                                                            (percent + px).coerceIn(
-                                                                0f,
-                                                                1f
-                                                            ) to afterColor/*,
-                                                            1f to afterColor*/
-                                                        )
-                                                    },
-                                                    percent = {
-                                                        if (thisWord == " ") {
-                                                            return@DrawWord 0f
-                                                        }
-
-                                                        ((liveTime.intValue - thisWordLastTime) / thisWordAverageTime)
-
-                                                    }
-                                                ).also {
-                                                    sum += charWord.length
-                                                    lastTime += averageTime
-                                                }
-                                            }
-                                        }
-
-                                        onDrawBehind {
-                                            wordsToDraw.fastForEach { l ->
-                                                drawText(
-                                                    textLayoutResult = l.layout,
-                                                    topLeft = l.topLeft,
-                                                    brush = l.brush(
-                                                        0.3f,
-                                                        l.percent()
+                                                        ),
+                                                        brush = brush
                                                     )
-                                                )
+                                                }
                                             }
                                         }
                                     }
@@ -1256,16 +1245,20 @@ fun CountdownAnimation(progress: () -> Float, colorLambda: () -> Color) {
             for (i in 1..3) {
                 val average = 1f / 3f
                 val beforePadding = (i-1) * average
-                val thisPercent = (progress() - beforePadding)  / ((i * average) - beforePadding)
-                val alpha = 0.2f + (0.8f * thisPercent).coerceIn(0f, 0.8f)
 
+                // Same as background(color, CircleShape), but progress() is read while
+                // drawing, so lyric clock ticks don't recompose this composable.
                 Box(
                     modifier = Modifier
                         .size(11.dp)
-                        .background(
-                            colorLambda().copy(alpha = alpha),
-                            shape = CircleShape
-                        )
+                        .drawWithCache {
+                            val outline = CircleShape.createOutline(size, layoutDirection, this)
+                            onDrawBehind {
+                                val thisPercent = (progress() - beforePadding) / ((i * average) - beforePadding)
+                                val alpha = 0.2f + (0.8f * thisPercent).coerceIn(0f, 0.8f)
+                                drawOutline(outline, colorLambda().copy(alpha = alpha))
+                            }
+                        }
                 )
             }
         }
@@ -1301,12 +1294,91 @@ val MainTextStyle = TextStyle(
     )
 )
 
-@Stable
-private data class DrawWord(
-    val time: Float,
-    val word: String,
+private class DrawChar(
     val layout: TextLayoutResult,
+    /** Bounding-box top-left before the time-based lift is applied. */
     val topLeft: Offset,
-    val brush: (px: Float, percent: Float) -> Brush,
-    val percent: () -> Float
+    val startTime: Float,
+    val averageTime: Float
 )
+
+private class DrawWordGroup(
+    val startTime: Float,
+    val endTime: Float,
+    val isSpace: Boolean,
+    val chars: List<DrawChar>
+)
+
+private fun wordBrush(
+    px: Float,
+    percent: Float,
+    focusedColor: Color,
+    unfocusedColor: Color
+): Brush {
+    val beforeColor = if (percent <= -0.5f) {
+        unfocusedColor
+    } else {
+        focusedColor
+    }
+
+    val afterColor = if (percent >= 1f) {
+        focusedColor
+    } else {
+        unfocusedColor
+    }
+    return Brush.horizontalGradient(
+        0f to beforeColor,
+        (percent - px).coerceIn(
+            0f,
+            1f
+        ) to beforeColor,
+        (percent + px).coerceIn(
+            0f,
+            1f
+        ) to afterColor/*,
+        1f to afterColor*/
+    )
+}
+
+/**
+ * Lyric clock pump. While [active] is true, [update] runs once per frame; otherwise every
+ * [HiddenLiveTimeIntervalMillis] ms, so state that drives layout (focused line, countdown
+ * cards) stays roughly current while hidden. [update] also runs right away on every
+ * visibility change, so the position is correct on the first visible frame.
+ */
+private suspend fun pumpLiveTime(active: () -> Boolean, update: () -> Unit) {
+    snapshotFlow { active() }.collectLatest { visible ->
+        update()
+        if (visible) {
+            while (true) {
+                withFrameMillis { update() }
+            }
+        } else {
+            while (true) {
+                delay(HiddenLiveTimeIntervalMillis)
+                update()
+            }
+        }
+    }
+}
+
+private const val HiddenLiveTimeIntervalMillis = 250L
+
+/** Same layout as Modifier.height(height()), but [height] is read during layout. */
+private fun Modifier.animatedHeight(height: () -> Dp): Modifier =
+    this.layout { measurable, constraints ->
+        val heightPx = height().roundToPx().coerceAtLeast(0)
+        val wrappedConstraints = constraints.constrain(
+            Constraints(
+                minWidth = 0,
+                maxWidth = Constraints.Infinity,
+                minHeight = heightPx,
+                maxHeight = heightPx
+            )
+        )
+        val placeable = measurable.measure(wrappedConstraints)
+        layout(placeable.width, placeable.height) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+

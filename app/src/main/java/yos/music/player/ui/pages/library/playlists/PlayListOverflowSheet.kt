@@ -232,9 +232,7 @@ private fun PlayListOverflowHeader(playList: PlayList) {
     val context = LocalContext.current
     val shape = YosRoundedCornerShape(8.dp)
     val songsInPlaylist = androidx.compose.runtime.remember(playList.songDataList) {
-        playList.songDataList.mapNotNull { uri ->
-            yos.music.player.data.libraries.MusicLibrary.songs.firstOrNull { it.uri == uri }
-        }
+        yos.music.player.data.libraries.MusicLibrary.songsForUris(playList.songDataList)
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -409,17 +407,10 @@ internal fun BulkAddToPlaylistBody(
     val performBulkAdd: (PlayList) -> Unit = { target ->
         val urisToAdd = source.songDataList
         MainScope().launch(Dispatchers.IO) {
-            var addedCount = 0
-            urisToAdd.forEach { uri ->
-                // Re-read the live record on every iteration so the
-                // copy + replace cycle inside addMusic doesn't
-                // overwrite earlier inserts (each addMusic builds a
-                // copy and writes back to playList, so subsequent
-                // calls need to see the latest snapshot).
-                val live = playList.firstOrNull { it.listID == target.listID }
-                    ?: return@forEach
-                val stub = uriStubMedia(uri)
-                if (PlayListLibrary.run { live.addMusicIfAbsent(stub) }) addedCount++
+            // One copy + replace for the whole batch instead of one per song.
+            val live = playList.firstOrNull { it.listID == target.listID }
+            val addedCount = if (live == null) 0 else {
+                PlayListLibrary.run { live.addMusicsIfAbsent(urisToAdd) }
             }
             withContext(Dispatchers.Main) {
                 Toast.makeText(
@@ -443,23 +434,6 @@ internal fun BulkAddToPlaylistBody(
         onCreated = { created -> performBulkAdd(created) },
     )
 }
-
-/**
- * Build a minimal [YosMediaItem] holding only the URI. [PlayList]
- * stores raw URIs so this stub is sufficient for the data layer.
- * Metadata fields are nullable on the model so we leave them null.
- */
-private fun uriStubMedia(uri: android.net.Uri) = YosMediaItem(
-    uri = uri,
-    mediaId = null, mimeType = null,
-    title = null, writer = null, compilation = null, composer = null,
-    artists = null, album = null, albumArtists = null, thumb = null,
-    trackNumber = null, discNumber = null, genre = null,
-    recordingDay = null, recordingMonth = null, recordingYear = null,
-    releaseYear = null, artistId = null, albumId = null, genreId = null,
-    author = null, addDate = null, duration = 0L,
-    modifiedDate = null, cdTrackNumber = null,
-)
 
 /**
  * Shared header for sub-sheets — back arrow on the left, bold title.

@@ -48,7 +48,9 @@ object ListenHistoryManager
         currentHistory.add(0, song)
         if (currentHistory.size > MAX_HISTORY_SIZE) {currentHistory.subList(MAX_HISTORY_SIZE, currentHistory.size).clear()}
         recentlyPlayedSongs.value = currentHistory
-        persistHistory(currentHistory)
+        // Gson + MMKV off the main thread, in order with other saves.
+        val snapshot = currentHistory.toList()
+        MediaController.persist { persistHistory(snapshot) }
     }
 
     private fun persistHistory(historyList: List<YosMediaItem>)

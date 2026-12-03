@@ -34,6 +34,8 @@ import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.ArtistLibrary
+import yos.music.player.data.libraries.MusicLibrary
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.lazyListKey
 import yos.music.player.data.objects.LibraryObject
@@ -49,7 +51,15 @@ fun ArtistSongs(navController: NavController)
     val artistName = rememberSaveable(key = "ArtistSongs_artistName") {
         mutableStateOf(LibraryObject.getTargetArtistName())
     }
-    val artistSongs = ArtistLibrary.songsForArtist(artistName.value)
+    // Remembered so typing in search doesn't rebuild the artist's song list (and
+    // restart the search effect below with a new list instance) on every keystroke.
+    val artistSongs = remember(
+        artistName.value,
+        MusicLibrary.songs,
+        SettingsLibrary.ArtistSplitSeparators,
+    ) {
+        ArtistLibrary.songsForArtist(artistName.value)
+    }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val searchText = rememberSaveable(artistName.value) {

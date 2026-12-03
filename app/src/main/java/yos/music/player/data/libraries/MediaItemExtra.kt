@@ -3,6 +3,7 @@ package yos.music.player.data.libraries
 import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
+import java.util.concurrent.ConcurrentHashMap
 
 const val defaultArtistsName = "Unknown Artist"
 val defaultArtists = listOf(defaultArtistsName)
@@ -70,39 +71,119 @@ val MediaItem.extras: Bundle?
     get() = this.mediaMetadata.extras
 
 val MediaItem.artistId: Long?
-    get() = this.mediaMetadata.extras?.getLong("ArtistId")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.ARTIST_ID, "ArtistId")
 
 val MediaItem.albumId: Long?
-    get() = this.mediaMetadata.extras?.getLong("AlbumId")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.ALBUM_ID, "AlbumId")
 
 val MediaItem.genreId: Long?
-    get() = this.mediaMetadata.extras?.getLong("GenreId")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.GENRE_ID, "GenreId")
 
 val MediaItem.author: String?
     get() = this.mediaMetadata.extras?.getString("Author")
 
 val MediaItem.addDate: Long?
-    get() = this.mediaMetadata.extras?.getLong("AddDate")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.ADD_DATE, "AddDate")
 
 val MediaItem.duration: Long
-    get() = this.mediaMetadata.extras?.getLong("Duration") ?: 0
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.DURATION, "Duration") ?: 0
 
 val MediaItem.modifiedDate: Long?
-    get() = this.mediaMetadata.extras?.getLong("ModifiedDate")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.MODIFIED_DATE, "ModifiedDate")
 
 val MediaItem.cdTrackNumber: Int?
-    get() = this.mediaMetadata.extras?.getInt("CdTrackNumber")
+    get() = SongExtras.long(mediaMetadata.extras, SongExtras.CD_TRACK_NUMBER, "CdTrackNumber")?.toInt()
 
-fun String.toMultipleArtists(): List<String> {
-    val delimiters = buildList {
+/**
+ * Song fields carried in MediaMetadata.extras. media3 copies these extras into every
+ * MediaSession queue item it sends to the system, for the whole queue, on each timeline
+ * change. One LongArray parcels far faster than seven separately keyed values.
+ *
+ * Reads match the old per-key Bundle.getLong/getInt: a missing field reads as 0, and
+ * null extras read as null.
+ */
+internal object SongExtras {
+    private const val PACKED_KEY = "SongFields"
+    private const val ABSENT = Long.MIN_VALUE
+
+    const val ARTIST_ID = 0
+    const val ALBUM_ID = 1
+    const val GENRE_ID = 2
+    const val ADD_DATE = 3
+    const val DURATION = 4
+    const val MODIFIED_DATE = 5
+    const val CD_TRACK_NUMBER = 6
+    private const val FIELD_COUNT = 7
+
+    fun bundle(
+        artistId: Long?,
+        albumId: Long?,
+        genreId: Long?,
+        author: String?,
+        addDate: Long?,
+        duration: Long?,
+        modifiedDate: Long?,
+        cdTrackNumber: Int?,
+    ): Bundle = Bundle(2).apply {
+        val fields = LongArray(FIELD_COUNT) { ABSENT }
+        artistId?.let { fields[ARTIST_ID] = it }
+        albumId?.let { fields[ALBUM_ID] = it }
+        genreId?.let { fields[GENRE_ID] = it }
+        addDate?.let { fields[ADD_DATE] = it }
+        duration?.let { fields[DURATION] = it }
+        modifiedDate?.let { fields[MODIFIED_DATE] = it }
+        cdTrackNumber?.let { fields[CD_TRACK_NUMBER] = it.toLong() }
+        putLongArray(PACKED_KEY, fields)
+        putString("Author", author)
+    }
+
+    /** [legacyKey] covers extras written in the old one-key-per-field format. */
+    fun long(extras: Bundle?, index: Int, legacyKey: String): Long? {
+        if (extras == null) return null
+        val fields = extras.getLongArray(PACKED_KEY)
+            ?: return if (legacyKey == "CdTrackNumber") {
+                extras.getInt(legacyKey).toLong()
+            } else {
+                extras.getLong(legacyKey)
+            }
+        val value = fields.getOrNull(index) ?: return 0
+        return if (value == ABSENT) 0 else value
+    }
+}
+
+// Splitting runs once per song for every artist lookup, so results are memoized per
+// separator setting. Reading ArtistSplitSeparators on each call keeps Compose observing it.
+private class ArtistSplitCache(val separators: String) {
+    val delimiters: List<String> = buildList {
         add("、")
-        SettingsLibrary.ArtistSplitSeparators
+        separators
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .forEach { add(it) }
     }.distinct()
 
+    val results = ConcurrentHashMap<String, List<String>>()
+}
+
+@Volatile
+private var artistSplitCache: ArtistSplitCache? = null
+
+private const val ARTIST_SPLIT_CACHE_LIMIT = 50_000
+
+fun String.toMultipleArtists(): List<String> {
+    val separators = SettingsLibrary.ArtistSplitSeparators
+    val cache = artistSplitCache?.takeIf { it.separators == separators }
+        ?: ArtistSplitCache(separators).also { artistSplitCache = it }
+
+    cache.results[this]?.let { return it }
+    val result = splitArtists(cache.delimiters)
+    if (cache.results.size >= ARTIST_SPLIT_CACHE_LIMIT) cache.results.clear()
+    cache.results[this] = result
+    return result
+}
+
+private fun String.splitArtists(delimiters: List<String>): List<String> {
     var protectedArtistsText = this
     val protectedArtistMap = mutableMapOf<String, String>()
 

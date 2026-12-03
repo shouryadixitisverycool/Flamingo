@@ -1,0 +1,137 @@
+package yos.music.player.code
+
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+
+/**
+ * Wraps a listener of the session player and drops timeline updates that only concern
+ * upcoming queue items.
+ *
+ * ExoPlayer prepares upcoming items ahead of time, and each one it prepares sends a
+ * TIMELINE_CHANGE_REASON_SOURCE_UPDATE with that item's real duration. MediaSession answers
+ * every timeline change by sending the whole queue to the platform session (one parcel per
+ * queue item), which on a long queue is the largest main-thread cost of a skip. Nothing reads
+ * the durations of items that aren't playing: the platform queue has no durations, and the
+ * app reads the playing item's duration from the controller's position info.
+ *
+ * An update is forwarded when the queue's items change, when the playing item's window
+ * changes, or for any reason other than SOURCE_UPDATE. When a different item starts playing,
+ * its window is forwarded first if it differs from what this listener last received.
+ *
+ * Every other callback is forwarded unchanged. They're listed explicitly because Kotlin's
+ * `by` delegation doesn't forward Java default methods, and Player.Listener is all defaults.
+ */
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+internal class UpcomingSourceUpdateFilter(
+    private val player: Player,
+    private val delegate: Player.Listener,
+) : Player.Listener {
+    private var lastForwarded: Timeline = Timeline.EMPTY
+    private val window = Timeline.Window()
+    private val lastWindow = Timeline.Window()
+
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE &&
+            onlyUpcomingItemsChanged(lastForwarded, timeline, player.currentMediaItemIndex)
+        ) {
+            return
+        }
+        lastForwarded = timeline
+        delegate.onTimelineChanged(timeline, reason)
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        if (timeline !== lastForwarded && !sameWindow(lastForwarded, timeline, index)) {
+            lastForwarded = timeline
+            delegate.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
+        }
+        delegate.onMediaItemTransition(mediaItem, reason)
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) = delegate.onEvents(player, events)
+    override fun onTracksChanged(tracks: Tracks) = delegate.onTracksChanged(tracks)
+    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) =
+        delegate.onMediaMetadataChanged(mediaMetadata)
+    override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) =
+        delegate.onPlaylistMetadataChanged(mediaMetadata)
+    override fun onIsLoadingChanged(isLoading: Boolean) = delegate.onIsLoadingChanged(isLoading)
+    override fun onLoadingChanged(isLoading: Boolean) = delegate.onLoadingChanged(isLoading)
+    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) =
+        delegate.onAvailableCommandsChanged(availableCommands)
+    override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) =
+        delegate.onTrackSelectionParametersChanged(parameters)
+    override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) =
+        delegate.onPlayerStateChanged(playWhenReady, playbackState)
+    override fun onPlaybackStateChanged(playbackState: Int) =
+        delegate.onPlaybackStateChanged(playbackState)
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+        delegate.onPlayWhenReadyChanged(playWhenReady, reason)
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) =
+        delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+    override fun onIsPlayingChanged(isPlaying: Boolean) = delegate.onIsPlayingChanged(isPlaying)
+    override fun onRepeatModeChanged(repeatMode: Int) = delegate.onRepeatModeChanged(repeatMode)
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) =
+        delegate.onShuffleModeEnabledChanged(shuffleModeEnabled)
+    override fun onPlayerError(error: PlaybackException) = delegate.onPlayerError(error)
+    override fun onPlayerErrorChanged(error: PlaybackException?) = delegate.onPlayerErrorChanged(error)
+    override fun onPositionDiscontinuity(reason: Int) = delegate.onPositionDiscontinuity(reason)
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) = delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
+    override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
+        delegate.onPlaybackParametersChanged(playbackParameters)
+    override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) =
+        delegate.onSeekBackIncrementChanged(seekBackIncrementMs)
+    override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) =
+        delegate.onSeekForwardIncrementChanged(seekForwardIncrementMs)
+    override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) =
+        delegate.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs)
+    override fun onAudioSessionIdChanged(audioSessionId: Int) =
+        delegate.onAudioSessionIdChanged(audioSessionId)
+    override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) =
+        delegate.onAudioAttributesChanged(audioAttributes)
+    override fun onVolumeChanged(volume: Float) = delegate.onVolumeChanged(volume)
+    override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) =
+        delegate.onSkipSilenceEnabledChanged(skipSilenceEnabled)
+    override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = delegate.onDeviceInfoChanged(deviceInfo)
+    override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) =
+        delegate.onDeviceVolumeChanged(volume, muted)
+    override fun onVideoSizeChanged(videoSize: VideoSize) = delegate.onVideoSizeChanged(videoSize)
+    override fun onSurfaceSizeChanged(width: Int, height: Int) =
+        delegate.onSurfaceSizeChanged(width, height)
+    override fun onRenderedFirstFrame() = delegate.onRenderedFirstFrame()
+    override fun onCues(cues: List<Cue>) = delegate.onCues(cues)
+    override fun onCues(cueGroup: CueGroup) = delegate.onCues(cueGroup)
+    override fun onMetadata(metadata: Metadata) = delegate.onMetadata(metadata)
+
+    private fun onlyUpcomingItemsChanged(old: Timeline, new: Timeline, currentIndex: Int): Boolean {
+        if (old.isEmpty || old.windowCount != new.windowCount) return false
+        for (i in 0 until new.windowCount) {
+            if (old.getWindow(i, lastWindow).mediaItem != new.getWindow(i, window).mediaItem) {
+                return false
+            }
+        }
+        return sameWindow(old, new, currentIndex)
+    }
+
+    private fun sameWindow(old: Timeline, new: Timeline, index: Int): Boolean {
+        if (index !in 0 until old.windowCount || index !in 0 until new.windowCount) return false
+        return old.getWindow(index, lastWindow) == new.getWindow(index, window)
+    }
+}

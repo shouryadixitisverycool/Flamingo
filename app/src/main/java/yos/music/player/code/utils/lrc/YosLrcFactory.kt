@@ -1,14 +1,23 @@
 package yos.music.player.code.utils.lrc
 
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastJoinToString
-import yos.music.player.data.objects.MediaViewModelObject
+
+// Compiled once; these used to be rebuilt for every lyric line.
+private val WHITESPACE_REGEX = Regex("(?!\\n)\\s+")
+private val DUPLICATE_BRACKET_REGEX = Regex("([\\[\\]]){2,}")
+private val ANGLE_TAG_REGEX = Regex("<([^>]+)>")
+private val DUPLICATE_TIMESTAMP_REGEX = Regex("(\\[\\d{2}:\\d{2}\\.\\d{2,3}]){2,}")
+private val SINGER_REGEX = Regex(".+\\s*:\\s*")
 
 /**
  * Lrc 歌词文本处理
  */
 class YosLrcFactory(private val formatText: Boolean = true) {
+    /** Duet side per entry from the last [formatLrcEntries] call. */
+    var otherSideForLines: List<Boolean> = emptyList()
+        private set
+
     /**
      * Lrc 歌词文本处理方法
      * @param lrcText Lrc 格式的文本
@@ -20,8 +29,8 @@ class YosLrcFactory(private val formatText: Boolean = true) {
             //将文本中完全相同而且重复的两个时间轴修改为一个
             //比如[12:34.56][12:34.56]改为[12:34.56]
             var remainingLine =
-                line.replace(Regex("([\\[\\]]){2,}"), "$1").replace(Regex("<([^>]+)>"), "[$1]")
-                    .replace(Regex("(\\[\\d{2}:\\d{2}\\.\\d{2,3}]){2,}"), "$1")
+                line.replace(DUPLICATE_BRACKET_REGEX, "$1").replace(ANGLE_TAG_REGEX, "[$1]")
+                    .replace(DUPLICATE_TIMESTAMP_REGEX, "$1")
             val currentLinePairs = mutableListOf<Pair<Float, String>>()
             while (remainingLine.isNotEmpty()) {
                 val timeIndex = remainingLine.indexOf("[")
@@ -72,12 +81,12 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                 if (lyric.isEmpty()) {
                     // 句子起始
                     lyric = ""
-                    currentLinePairs.add(time to lyric.replace(Regex("(?!\\n)\\s+"), " ").trimStart())
+                    currentLinePairs.add(time to lyric.replace(WHITESPACE_REGEX, " ").trimStart())
                 } else {
                     // 正常句子成分
                     if (/*lyric.isNotBlank() && */lyric.trim() != "//") {
                         currentLinePairs.add(
-                            time to lyric.replace(Regex("(?!\\n)\\s+"), " ").trimStart()
+                            time to lyric.replace(WHITESPACE_REGEX, " ").trimStart()
                         )
                     }
                 }
@@ -87,7 +96,7 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     if (lyric == "") {
                         currentLinePairs.add(
                             time to remainingLine.replace("//", "").replace(
-                                Regex("(?!\\n)\\s+"),
+                                WHITESPACE_REGEX,
                                 " "
                             ).trimStart()/*.trim()*/
                         )
@@ -113,7 +122,7 @@ class YosLrcFactory(private val formatText: Boolean = true) {
 
     private fun processOtherSide(lrcEntries: List<List<Pair<Float, String>>>): List<List<Pair<Float, String>>> {
         // 对唱处理
-        val otherSideResult = mutableStateListOf<Boolean>()
+        val otherSideResult = ArrayList<Boolean>(lrcEntries.size)
         var otherSide = false
         var lastSinger: String? = null
         var otherSideFirstTime = false
@@ -129,7 +138,7 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                 otherSide = !otherSide
             } else if (lines.size > 1) {
                 val currentSinger = lines[1].second
-                if (currentSinger.matches(Regex(".+\\s*:\\s*"))) {
+                if (currentSinger.matches(SINGER_REGEX)) {
                     deleteType = 0
                     val fixedOtherSide = currentSinger.toFixedOtherSide()
                     if (fixedOtherSide != null) {
@@ -151,12 +160,13 @@ class YosLrcFactory(private val formatText: Boolean = true) {
 
 
             lines.filterIndexed { index, char ->
-                !((index == 1 && char.second.matches(Regex(".+\\s*:\\s*"))) && deleteType == 0)
+                !((index == 1 && char.second.matches(SINGER_REGEX)) && deleteType == 0)
             }
         }
 
-        MediaViewModelObject.otherSideForLines.clear()
-        MediaViewModelObject.otherSideForLines.addAll(otherSideResult)
+        // Kept on the instance so parsing can run off the main thread; the caller
+        // publishes it to MediaViewModelObject on Main.
+        otherSideForLines = otherSideResult
         //println(MediaViewModelObject.otherSideForLines)
 
         //println(filteredLrcEntries)

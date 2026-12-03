@@ -91,6 +91,22 @@ object PlayListLibrary {
     }
 
     /**
+     * Bulk [addMusicIfAbsent]. Gives the same playlist as calling it once per
+     * URI in order (later duplicates within [uris] are skipped too), but writes
+     * the playlist list once instead of once per song. Returns how many were added.
+     */
+    fun PlayList.addMusicsIfAbsent(uris: List<Uri>): Int {
+        val present = HashSet<Uri>(songDataList)
+        val toAdd = ArrayList<Uri>()
+        for (uri in uris) {
+            if (present.add(uri)) toAdd.add(uri)
+        }
+        if (toAdd.isEmpty()) return 0
+        replace(this, copy(songDataList = songDataList + toAdd))
+        return toAdd.size
+    }
+
+    /**
      * Remove the **first** occurrence of [music] by URI. Edit Playlist
      * does its own index-based bulk removal via [replaceSongs] — this
      * helper exists for single-song flows (e.g. NowPlaying overflow).
@@ -190,6 +206,23 @@ object FavPlayListLibrary {
 
     fun removeMusic(music: YosMediaItem) {
         favPlayList -= music
+    }
+
+    /** Same result as [addMusic] for each song in order, with a single write. */
+    fun addMusics(musics: List<YosMediaItem>) {
+        val present = favPlayList.mapTo(HashSet()) { it.uri }
+        val toAdd = musics.filter { present.add(it.uri) }
+        if (toAdd.isNotEmpty()) {
+            favPlayList = favPlayList + toAdd
+        }
+    }
+
+    /** Same result as [removeMusic] for each song in order, with a single write. */
+    fun removeMusics(musics: List<YosMediaItem>) {
+        if (musics.isEmpty()) return
+        favPlayList = favPlayList.toMutableList().also { list ->
+            musics.forEach { list.remove(it) }
+        }
     }
 
     fun isFavorite(music: YosMediaItem): Boolean = favPlayList.any { it.uri == music.uri }

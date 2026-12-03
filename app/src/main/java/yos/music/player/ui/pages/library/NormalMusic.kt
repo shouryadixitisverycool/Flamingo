@@ -91,6 +91,7 @@ import androidx.navigation.NavController
 import com.github.promeg.pinyinhelper.Pinyin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
@@ -98,7 +99,7 @@ import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.MusicLibrary.songs
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
-import yos.music.player.data.libraries.PlayListLibrary.addMusicIfAbsent
+import yos.music.player.data.libraries.PlayListLibrary.addMusicsIfAbsent
 import yos.music.player.data.libraries.PlayListLibrary.pin
 import yos.music.player.data.libraries.PlayListLibrary.playList
 import yos.music.player.data.libraries.PlayListLibrary.unpin
@@ -190,6 +191,9 @@ fun NormalMusic(navController: NavController) {
             }
         } else {
             val useSearch = remember { derivedStateOf { searchText.value.isNotEmpty() } }
+            // sortX() is served from SongSortCache. Library warms it for the Songs list
+            // off the main thread, so opening Songs usually skips the sort here and still
+            // shows the sorted list on the first frame.
             val list: MutableState<List<YosMediaItem>> = remember(activePlayList?.listID) {
                 mutableStateOf(if (activePlayList != null) musicList else musicList.sortX())
             }
@@ -215,23 +219,28 @@ fun NormalMusic(navController: NavController) {
                     PlayListSortPreference.sort,
                     PlayListSortPreference.descending,
                 ) {
-                    if (activePlayList != null && useSearch.value) {
-                        // Debounce typing — FR-S-08.
+                    val searching = useSearch.value
+                    val query = searchText.value
+                    if (activePlayList != null && searching) {
+                        // Debounce typing — FR-S-08. The Songs search stays
+                        // immediate; stale runs are cancelled via ensureActive.
                         kotlinx.coroutines.delay(150)
                     }
                     val updatedList = withContext(Dispatchers.Default) {
-                        val filteredList = if (useSearch.value) {
+                        val filteredList = if (searching) {
                             if (activePlayList != null) {
-                                PlayListSearch.matchAndRank(musicList, searchText.value)
+                                PlayListSearch.matchAndRank(musicList, query)
                             } else {
                                 songs.asSequence().filter { song ->
+                                    // Stop early when a newer query restarts the effect.
+                                    ensureActive()
                                     (song.title ?: defaultTitle).contains(
-                                        searchText.value,
+                                        query,
                                         ignoreCase = true
                                     ) ||
                                             (song.artistsList ?: defaultArtists).any { artist ->
                                                 artist.contains(
-                                                    searchText.value,
+                                                    query,
                                                     ignoreCase = true
                                                 )
                                             }
@@ -243,7 +252,7 @@ fun NormalMusic(navController: NavController) {
                         if (activePlayList != null) {
                             // FR-S-07: relevance ranking overrides
                             // Sort By while a query is active.
-                            if (useSearch.value) filteredList
+                            if (searching) filteredList
                             else filteredList.sortForPlaylist()
                         } else {
                             filteredList.sortX()
@@ -376,11 +385,9 @@ fun NormalMusic(navController: NavController) {
                                     onDone = { overflowSheetOpen.value = false },
                                     onPlaylistSelected = { target ->
                                         scope.launch(Dispatchers.IO) {
-                                            var addedCount = 0
-                                            activePlayList.songDataList.forEach { uri ->
-                                                val live = playList.firstOrNull { it.listID == target.listID }
-                                                    ?: return@forEach
-                                                if (PlayListLibrary.run { live.addMusicIfAbsent(normalMusicUriStubMedia(uri)) }) addedCount++
+                                            val live = playList.firstOrNull { it.listID == target.listID }
+                                            val addedCount = if (live == null) 0 else {
+                                                PlayListLibrary.run { live.addMusicsIfAbsent(activePlayList.songDataList) }
                                             }
 
                                             withContext(Dispatchers.Main) {
@@ -405,10 +412,8 @@ fun NormalMusic(navController: NavController) {
                         ) {
                             overflowSheetOpen.value = false
                             scope.launch(Dispatchers.IO) {
-                                val songsInOrder = activePlayList.songDataList.mapNotNull { uri ->
-                                    yos.music.player.data.libraries.MusicLibrary.songs
-                                        .firstOrNull { it.uri == uri }
-                                }
+                                val songsInOrder = yos.music.player.data.libraries.MusicLibrary
+                                    .songsForUris(activePlayList.songDataList)
                                 if (songsInOrder.isEmpty()) return@launch
 
                                 val currentPlaying = MediaController.musicPlaying.value
@@ -783,9 +788,8 @@ fun NormalMusic(navController: NavController) {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 88.dp)
-                                        .alpha(0.15f)
                                         .height(0.5.dp)
-                                        .background(Color.Black withNight Color.White),
+                                        .background((Color.Black withNight Color.White).copy(alpha = 0.15f)),
                                 )
                             }
                         }
@@ -796,28 +800,59 @@ fun NormalMusic(navController: NavController) {
     }
 }
 
-private fun List<YosMediaItem>.sortX() =
-    this.sortedBy { song ->
-        when (SongSort) {
-            SettingsLibrary.SongSortEnum.MUSIC_TITLE.ordinal -> Pinyin.toPinyin(
-                (song.title ?: defaultTitle)[0]
-            )
+/** Sorts by the Songs sort setting. Reads the settings once; results are cached. */
+internal fun List<YosMediaItem>.sortX(): List<YosMediaItem> =
+    SongSortCache.sorted(this, SongSort, EnableDescending)
 
-            SettingsLibrary.SongSortEnum.MUSIC_DURATION.ordinal -> song.duration
-            SettingsLibrary.SongSortEnum.ARTIST_NAME.ordinal -> Pinyin.toPinyin(
-                (song.artistsList ?: defaultArtists).first()[0]
-            )
+/**
+ * Single-entry cache for [sortX], keyed on list identity and the sort settings.
+ * The Library page warms it on Dispatchers.Default for the Songs list, so the
+ * first composition of NormalMusic doesn't run a pinyin sort on the main thread.
+ */
+internal object SongSortCache {
+    private class Entry(
+        val source: List<YosMediaItem>,
+        val sort: Int,
+        val descending: Boolean,
+        val sorted: List<YosMediaItem>,
+    )
 
-            SettingsLibrary.SongSortEnum.MODIFIED_DATE.ordinal -> song.modifiedDate ?: 0
-            else -> Pinyin.toPinyin((song.title ?: defaultTitle)[0])
-        }.toString()
-    }.let {
-        if (EnableDescending) {
-            it.reversed()
-        } else {
-            it
+    @Volatile
+    private var entry: Entry? = null
+
+    fun sorted(source: List<YosMediaItem>, sort: Int, descending: Boolean): List<YosMediaItem> {
+        entry?.let {
+            if (it.source === source && it.sort == sort && it.descending == descending) return it.sorted
         }
+        val result = sortSongs(source, sort, descending)
+        entry = Entry(source, sort, descending, result)
+        return result
     }
+
+    // Same order as the old sortedBy { key.toString() }: one key per song, stable
+    // sort on the string key, then reverse for descending. MUSIC_DURATION still
+    // compares durations as strings ("100" < "99"); kept as-is on purpose.
+    private fun sortSongs(source: List<YosMediaItem>, sort: Int, descending: Boolean): List<YosMediaItem> {
+        val keys = arrayOfNulls<String>(source.size)
+        source.forEachIndexed { i, song ->
+            keys[i] = when (sort) {
+                SettingsLibrary.SongSortEnum.MUSIC_TITLE.ordinal -> Pinyin.toPinyin(
+                    (song.title ?: defaultTitle)[0]
+                )
+
+                SettingsLibrary.SongSortEnum.MUSIC_DURATION.ordinal -> song.duration
+                SettingsLibrary.SongSortEnum.ARTIST_NAME.ordinal -> Pinyin.toPinyin(
+                    (song.artistsList ?: defaultArtists).first()[0]
+                )
+
+                SettingsLibrary.SongSortEnum.MODIFIED_DATE.ordinal -> song.modifiedDate ?: 0
+                else -> Pinyin.toPinyin((song.title ?: defaultTitle)[0])
+            }.toString()
+        }
+        val sorted = source.indices.sortedBy { keys[it]!! }.map { source[it] }
+        return if (descending) sorted.reversed() else sorted
+    }
+}
 
 /**
  * Apply the playlist view's chosen sort (PRD FR-M-05). Manual leaves
@@ -827,28 +862,26 @@ private fun List<YosMediaItem>.sortX() =
  * the descending toggle.
  */
 private fun List<YosMediaItem>.sortForPlaylist(): List<YosMediaItem> {
-    val sorted = when (PlayListSortPreference.sort) {
-        PlayListSort.Manual -> return if (PlayListSortPreference.descending) reversed() else this
-        PlayListSort.Title -> sortedBy { Pinyin.toPinyin((it.title ?: defaultTitle)[0]) }
-        PlayListSort.Artist -> sortedBy {
+    val sort = PlayListSortPreference.sort
+    val descending = PlayListSortPreference.descending
+    // One key per song, then a stable sort on the precomputed keys.
+    val sorted = when (sort) {
+        PlayListSort.Manual -> return if (descending) reversed() else this
+        PlayListSort.Title -> sortedByPrecomputed { Pinyin.toPinyin((it.title ?: defaultTitle)[0]) }
+        PlayListSort.Artist -> sortedByPrecomputed {
             Pinyin.toPinyin(((it.artistsList ?: defaultArtists).first())[0])
         }
-        PlayListSort.RecentlyAdded -> sortedBy { it.modifiedDate ?: 0L }
+        PlayListSort.RecentlyAdded -> sortedByPrecomputed { it.modifiedDate ?: 0L }
     }
-    return if (PlayListSortPreference.descending) sorted.reversed() else sorted
+    return if (descending) sorted.reversed() else sorted
 }
 
-private fun normalMusicUriStubMedia(uri: android.net.Uri) = YosMediaItem(
-    uri = uri,
-    mediaId = null, mimeType = null,
-    title = null, writer = null, compilation = null, composer = null,
-    artists = null, album = null, albumArtists = null, thumb = null,
-    trackNumber = null, discNumber = null, genre = null,
-    recordingDay = null, recordingMonth = null, recordingYear = null,
-    releaseYear = null, artistId = null, albumId = null, genreId = null,
-    author = null, addDate = null, duration = 0L,
-    modifiedDate = null, cdTrackNumber = null,
-)
+private inline fun <K : Comparable<K>> List<YosMediaItem>.sortedByPrecomputed(
+    key: (YosMediaItem) -> K,
+): List<YosMediaItem> {
+    val keys = map(key)
+    return indices.sortedBy { keys[it] }.map { this[it] }
+}
 
 @Composable
 private fun NormalTopButton(
@@ -1407,7 +1440,7 @@ private fun FloatingMenuHeader(label: String, onBack: () -> Unit)
 private fun FloatingMenuPlaylistItem(playlist: PlayList, onClick: () -> Unit)
 {
     val playlistSongs = remember(playlist.songDataList) {
-        playlist.songDataList.mapNotNull { uri -> songs.firstOrNull { it.uri == uri } }
+        yos.music.player.data.libraries.MusicLibrary.songsForUris(playlist.songDataList)
     }
 
     Row(
@@ -1444,9 +1477,8 @@ fun FloatingMenuItemDivider() =
     Spacer(
         modifier = Modifier
             .fillMaxWidth(0.618f)
-            .alpha(0.1f)
             .height(0.65.dp)
-            .background(Color.Black withNight Color.White)
+            .background((Color.Black withNight Color.White).copy(alpha = 0.1f))
     )
 
 @Composable
@@ -1465,9 +1497,7 @@ private fun PlayListHeroArtwork(playList: PlayList) {
     val context = LocalContext.current
     val shape = YosRoundedCornerShape(18.dp)
     val songsInPlaylist = remember(playList.songDataList) {
-        playList.songDataList.mapNotNull { uri ->
-            yos.music.player.data.libraries.MusicLibrary.songs.firstOrNull { it.uri == uri }
-        }
+        yos.music.player.data.libraries.MusicLibrary.songsForUris(playList.songDataList)
     }
 
     Box(

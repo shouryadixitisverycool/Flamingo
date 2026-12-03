@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,7 +60,7 @@ import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.PlayList
 import yos.music.player.data.libraries.PlayListLibrary
-import yos.music.player.data.libraries.PlayListLibrary.addMusicIfAbsent
+import yos.music.player.data.libraries.PlayListLibrary.addMusicsIfAbsent
 import yos.music.player.data.libraries.PlayListLibrary.playList
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.artistsList
@@ -100,7 +99,6 @@ private enum class AlbumSortOption {
 @Composable
 fun AlbumInfo(
     navController: NavController,
-    sharedTransitionScope: SharedTransitionScope,
     animatedContentScope: AnimatedContentScope,
 ) {
     val openedFromNowPlaying = rememberSaveable(key = "AlbumInfo_openedFromNowPlaying") {
@@ -209,20 +207,21 @@ fun AlbumInfo(
         add(stringResource(id = R.string.page_library_album_info_others, songCount, totalMinutes))
     }.joinToString(separator = " · ")
 
-    val allSongsFavorited by remember(albumSongs, FavPlayListLibrary.favPlayList) {
+    // isFavorite() is a URI match against the favourites list; a URI set
+    // gives the same answer without scanning favourites once per song.
+    val favoriteUris = remember(FavPlayListLibrary.favPlayList) {
+        FavPlayListLibrary.favPlayList.mapTo(HashSet()) { it.uri }
+    }
+    val allSongsFavorited by remember(albumSongs, favoriteUris) {
         derivedStateOf {
-            albumSongs.isNotEmpty() && albumSongs.all { FavPlayListLibrary.isFavorite(it) }
+            albumSongs.isNotEmpty() && albumSongs.all { it.uri in favoriteUris }
         }
     }
     val toggleAlbumFavorite = {
         if (allSongsFavorited) {
-            albumSongs.forEach { FavPlayListLibrary.removeMusic(it) }
+            FavPlayListLibrary.removeMusics(albumSongs)
         } else {
-            albumSongs.forEach { song ->
-                if (!FavPlayListLibrary.isFavorite(song)) {
-                    FavPlayListLibrary.addMusic(song)
-                }
-            }
+            FavPlayListLibrary.addMusics(albumSongs)
         }
     }
 
@@ -679,13 +678,9 @@ private fun AlbumAddToPlaylistContent(
 
     val performBulkAdd: (PlayList) -> Unit = { target ->
         scope.launch(Dispatchers.IO) {
-            var addedCount = 0
-            songs.forEach { song ->
-                val songUri = song.uri ?: return@forEach
-                val live = playList.firstOrNull { it.listID == target.listID } ?: return@forEach
-                PlayListLibrary.run {
-                    if (live.addMusicIfAbsent(uriStubMedia(songUri))) addedCount++
-                }
+            val live = playList.firstOrNull { it.listID == target.listID }
+            val addedCount = if (live == null) 0 else {
+                PlayListLibrary.run { live.addMusicsIfAbsent(songs.mapNotNull { it.uri }) }
             }
 
             withContext(Dispatchers.Main) {
@@ -735,32 +730,3 @@ private fun List<YosMediaItem>.sortForAlbum(
         sorted
     }
 }
-
-private fun uriStubMedia(uri: Uri) = YosMediaItem(
-    uri = uri,
-    mediaId = null,
-    mimeType = null,
-    title = null,
-    writer = null,
-    compilation = null,
-    composer = null,
-    artists = null,
-    album = null,
-    albumArtists = null,
-    thumb = null,
-    trackNumber = null,
-    discNumber = null,
-    genre = null,
-    recordingDay = null,
-    recordingMonth = null,
-    recordingYear = null,
-    releaseYear = null,
-    artistId = null,
-    albumId = null,
-    genreId = null,
-    author = null,
-    addDate = null,
-    duration = 0L,
-    modifiedDate = null,
-    cdTrackNumber = null,
-)

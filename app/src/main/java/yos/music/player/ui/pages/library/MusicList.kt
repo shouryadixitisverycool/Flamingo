@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -136,8 +137,19 @@ fun /*LazyItemScope.*/MusicList(
     var swipeOffsetPx by remember(music.uri) {
         mutableFloatStateOf(0f)
     }
-    var rowRootPosition by remember(music.uri) {
+    // Scroll moves the row every frame. Keeping the coordinates in a plain holder
+    // (not snapshot state) avoids recomposing every visible row per frame; the
+    // root position is read only when the context menu opens.
+    val rowCoordinates = remember(music.uri) {
+        RowCoordinatesHolder()
+    }
+    var contextMenuAnchor by remember(music.uri) {
         mutableStateOf(Offset.Zero)
+    }
+    // The context menu (and its favourite/artist lookups) is composed only after
+    // the first long-press, then kept so the exit animation still runs.
+    var contextMenuComposed by remember(music.uri) {
+        mutableStateOf(false)
     }
     var resetAnimationJob by remember(music.uri) {
         mutableStateOf<Job?>(null)
@@ -225,7 +237,7 @@ fun /*LazyItemScope.*/MusicList(
             .onGloballyPositioned {
                 rowWidthPx = it.size.width.toFloat()
                 rowHeightPx = it.size.height.toFloat()
-                rowRootPosition = it.localToRoot(Offset.Zero)
+                rowCoordinates.coordinates = it
             }
     ) {
         if (swipeEnabled) {
@@ -269,6 +281,11 @@ fun /*LazyItemScope.*/MusicList(
             trailingContent = trailingContent,
             itemLongClick = if (navController != null) {
                 {
+                    contextMenuAnchor = rowCoordinates.coordinates
+                        ?.takeIf { it.isAttached }
+                        ?.localToRoot(Offset.Zero)
+                        ?: contextMenuAnchor
+                    contextMenuComposed = true
                     contextMenuOpen.value = true
                 }
             } else {
@@ -278,15 +295,19 @@ fun /*LazyItemScope.*/MusicList(
         )
     }
 
-    if (navController != null) {
+    if (navController != null && contextMenuComposed) {
         SongContextMenu(
             music = music,
             visible = contextMenuOpen.value,
-            anchorPosition = rowRootPosition,
+            anchorPosition = contextMenuAnchor,
             visibleState = contextMenuOpen,
             navController = navController,
         )
     }
+}
+
+private class RowCoordinatesHolder {
+    var coordinates: LayoutCoordinates? = null
 }
 
 @Composable
@@ -1127,8 +1148,7 @@ private fun SongContextMenuDivider(color: Color)
         modifier = Modifier
             .fillMaxWidth()
             .height(0.5.dp)
-            .alpha(0.08f)
-            .background(color),
+            .background(color.copy(alpha = 0.08f)),
     )
 }
 
