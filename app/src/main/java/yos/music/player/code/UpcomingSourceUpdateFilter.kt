@@ -1,7 +1,9 @@
 package yos.music.player.code
 
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.DeviceInfo
+import androidx.media3.common.FlagSet
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
@@ -14,6 +16,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
 
 /**
  * Wraps a listener of the session player and drops timeline updates that only concern
@@ -27,18 +30,24 @@ import androidx.media3.common.text.CueGroup
  * app reads the playing item's duration from the controller's position info.
  *
  * An update is forwarded when the queue's items change, when the playing item's window
- * changes, or for any reason other than SOURCE_UPDATE. When a different item starts playing,
- * its window is forwarded first if it differs from what this listener last received.
+ * changes, or for any reason other than SOURCE_UPDATE. Updates for any other item, upcoming
+ * or already played, are dropped. When a different item starts playing, its window is
+ * forwarded first if it differs from what this listener last received.
+ *
+ * When an update is dropped, the matching onEvents call has EVENT_TIMELINE_CHANGED removed,
+ * so the listener never sees a timeline change it didn't receive.
  *
  * Every other callback is forwarded unchanged. They're listed explicitly because Kotlin's
  * `by` delegation doesn't forward Java default methods, and Player.Listener is all defaults.
  */
+@OptIn(UnstableApi::class)
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 internal class UpcomingSourceUpdateFilter(
     private val player: Player,
     private val delegate: Player.Listener,
 ) : Player.Listener {
     private var lastForwarded: Timeline = Timeline.EMPTY
+    private var droppedTimelineChange = false
     private val window = Timeline.Window()
     private val lastWindow = Timeline.Window()
 
@@ -46,6 +55,7 @@ internal class UpcomingSourceUpdateFilter(
         if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE &&
             onlyUpcomingItemsChanged(lastForwarded, timeline, player.currentMediaItemIndex)
         ) {
+            droppedTimelineChange = true
             return
         }
         lastForwarded = timeline
@@ -62,7 +72,22 @@ internal class UpcomingSourceUpdateFilter(
         delegate.onMediaItemTransition(mediaItem, reason)
     }
 
-    override fun onEvents(player: Player, events: Player.Events) = delegate.onEvents(player, events)
+    // ExoPlayer calls onEvents after the individual callbacks of the same batch.
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (droppedTimelineChange) {
+            droppedTimelineChange = false
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                val flags = FlagSet.Builder()
+                for (i in 0 until events.size()) {
+                    val event = events.get(i)
+                    if (event != Player.EVENT_TIMELINE_CHANGED) flags.add(event)
+                }
+                delegate.onEvents(player, Player.Events(flags.build()))
+                return
+            }
+        }
+        delegate.onEvents(player, events)
+    }
     override fun onTracksChanged(tracks: Tracks) = delegate.onTracksChanged(tracks)
     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) =
         delegate.onMediaMetadataChanged(mediaMetadata)

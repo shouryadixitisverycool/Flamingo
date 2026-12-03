@@ -757,7 +757,8 @@ fun LazyItemScope.LyricItem(
         }
         if (launch.value) {
             val active = rememberUpdatedState(liveTimeActiveLambda)
-            LaunchedEffect(Unit) {
+            // Keyed on the state it writes, which is replaced when the line changes.
+            LaunchedEffect(liveTime) {
                 pumpLiveTime({ active.value() }) {
                     liveTime.intValue = liveTimeLambda()
                 }

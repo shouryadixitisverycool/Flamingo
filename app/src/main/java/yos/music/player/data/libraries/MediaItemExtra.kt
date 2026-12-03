@@ -104,6 +104,8 @@ val MediaItem.cdTrackNumber: Int?
  */
 internal object SongExtras {
     private const val PACKED_KEY = "SongFields"
+    // Marks a field that was null. Reads back as 0, like a missing key did; no real id,
+    // date or duration is Long.MIN_VALUE, so don't store it on purpose.
     private const val ABSENT = Long.MIN_VALUE
 
     const val ARTIST_ID = 0

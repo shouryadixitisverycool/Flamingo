@@ -12,6 +12,7 @@ import yos.music.player.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import yos.music.player.data.libraries.MusicLibrary.songs
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.SettingsLibrary.EnableDescending
 import yos.music.player.data.libraries.SettingsLibrary.SongSort
 import yos.music.player.data.objects.LibraryObject
@@ -28,9 +29,10 @@ fun Library(navController: NavController) {
     val allSongs = songs
     val songSort = SongSort
     val descending = EnableDescending
-    LaunchedEffect(allSongs, songSort, descending) {
+    val separators = SettingsLibrary.ArtistSplitSeparators
+    LaunchedEffect(allSongs, songSort, descending, separators) {
         withContext(Dispatchers.Default) {
-            SongSortCache.sorted(allSongs, songSort, descending)
+            SongSortCache.sorted(allSongs, songSort, descending, separators)
         }
     }
     Column(

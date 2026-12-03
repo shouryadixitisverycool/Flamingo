@@ -6,9 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.tencent.mmkv.MMKV
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.EnumMap
 import yos.music.player.data.libraries.ListenStatsEvent
@@ -51,8 +49,11 @@ object ListenStatsManager
             val mergedEvents = loadedEvents + pendingEvents
             statsEvents.value = mergedEvents
             invalidateStatsCache()
-            persistEventsAsync(mergedEvents)
-            CoroutineScope(Dispatchers.IO).launch { mmkv.removeValueForKey(PENDING_KEY) }
+            // One block, so the pending events are only dropped once they're in the merged list.
+            MediaController.persist {
+                persistEvents(mergedEvents)
+                mmkv.removeValueForKey(PENDING_KEY)
+            }
         }
         else
         {
@@ -77,23 +78,25 @@ object ListenStatsManager
         statsEvents.value = updatedEvents
         liveSessionEvents.value = emptyList()
         invalidateStatsCache()
-        persistEventsAsync(updatedEvents)
-        CoroutineScope(Dispatchers.IO).launch { mmkv.removeValueForKey(PENDING_KEY) }
+        MediaController.persist {
+            persistEvents(updatedEvents)
+            mmkv.removeValueForKey(PENDING_KEY)
+        }
     }
 
     fun persistPendingEvents(pendingEvents: List<ListenStatsEvent>)
     {
         if (pendingEvents.isEmpty())
         {
-            mmkv.removeValueForKey(PENDING_KEY)
+            clearPendingEvents()
             return
         }
-        CoroutineScope(Dispatchers.IO).launch { mmkv.encode(PENDING_KEY, gson.toJson(pendingEvents)) }
+        MediaController.persist { mmkv.encode(PENDING_KEY, gson.toJson(pendingEvents)) }
     }
 
     fun clearPendingEvents()
     {
-        mmkv.removeValueForKey(PENDING_KEY)
+        MediaController.persist { mmkv.removeValueForKey(PENDING_KEY) }
     }
 
     fun clearAllEvents()
@@ -101,8 +104,12 @@ object ListenStatsManager
         statsEvents.value = emptyList()
         liveSessionEvents.value = emptyList()
         invalidateStatsCache()
-        mmkv.removeValueForKey(EVENTS_KEY)
-        mmkv.removeValueForKey(PENDING_KEY)
+        // Through the same writer as every other events write, so a write queued
+        // before the clear can't restore the old list.
+        MediaController.persist {
+            mmkv.removeValueForKey(EVENTS_KEY)
+            mmkv.removeValueForKey(PENDING_KEY)
+        }
     }
 
     fun exportEventsAsJson(): String
@@ -128,9 +135,10 @@ object ListenStatsManager
             resultingEvents = statsEvents.value + deduplicatedImports
         }
 
-        statsEvents.value = resultingEvents.sortedBy { it.timestampMs }
+        val sortedEvents = resultingEvents.sortedBy { it.timestampMs }
+        statsEvents.value = sortedEvents
         invalidateStatsCache()
-        persistEvents(statsEvents.value)
+        persistEventsAsync(sortedEvents)
         return importedEvents.size
     }
 
@@ -196,7 +204,8 @@ object ListenStatsManager
 
     private fun persistEventsAsync(allEvents: List<ListenStatsEvent>)
     {
-        // Ordered single writer, so an older list can't overwrite a newer one.
+        // Every write to the events and pending keys goes through this one ordered writer,
+        // so an older list can't overwrite a newer one or undo a clear.
         MediaController.persist { persistEvents(allEvents) }
     }
 }

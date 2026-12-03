@@ -314,12 +314,6 @@ fun RecentlyPlayedAlbumCardItem(
             drawable.value = withContext(Dispatchers.Default) {
                 val request = ImageRequest.Builder(context)
                     .data(albumGroup.artworkUri)
-                    // bitmapCompress shrinks this to a 4px tile, so a 64px software
-                    // decode is enough (pixels are read on the CPU). Own cache key so this small
-                    // software bitmap doesn't replace the card's shared thumbnail entry.
-                    .size(64)
-                    .allowHardware(false)
-                    .memoryCacheKey("${albumGroup.artworkUri}#homebg64")
                     .build()
                 val thisBitmap = imageLoader.execute(request).drawable?.toBitmap()?.run {
                     BitmapResolver.bitmapCompress(this, lowQuality = true)
@@ -447,12 +441,6 @@ fun RecommendCardItem(music: YosMediaItem, onClick: () -> Unit) =
                 drawable.value = withContext(Dispatchers.Default) {
                     val request = ImageRequest.Builder(context)
                         .data(music.thumb)
-                        // bitmapCompress shrinks this to a 4px tile, so a 64px software
-                        // decode is enough (pixels are read on the CPU). Own cache key so this small
-                        // software bitmap doesn't replace the card's shared thumbnail entry.
-                        .size(64)
-                        .allowHardware(false)
-                        .memoryCacheKey("${music.thumb}#homebg64")
                         .build()
                     val thisBitmap = imageLoader.execute(request).drawable?.toBitmap()?.run {
                         BitmapResolver.bitmapCompress(this, lowQuality = true)

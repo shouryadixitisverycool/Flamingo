@@ -58,6 +58,10 @@ import kotlinx.coroutines.cancel
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlin.collections.buildList
 import yos.music.player.MainActivity
@@ -900,7 +904,27 @@ object MediaController {
 
     /** Runs a disk write off the main thread, after any earlier [persist] call. */
     fun persist(block: () -> Unit) {
-        persistScope.launch { runCatching(block) }
+        persistScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("FlamingoPersist", "Background write failed", t)
+            }
+        }
+    }
+
+    /**
+     * Blocks until queued [persist] writes finish, for at most [timeoutMs]. Only for the
+     * service's onDestroy, where the process may be killed right after.
+     */
+    fun flushPersist(timeoutMs: Long = 1_000) {
+        runBlocking {
+            withTimeoutOrNull(timeoutMs) {
+                persistScope.coroutineContext.job.children.toList().joinAll()
+            }
+        }
     }
 
     fun saveQueueState() {
@@ -1069,6 +1093,7 @@ class YosPlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var trackInfoJob: Job? = null
+    private var trackInfoMediaId: String? = null
     private var saveJob: Job? = null
 
     fun saveDataWithDelay() {
@@ -1223,6 +1248,15 @@ class YosPlaybackService : MediaSessionService() {
         )
     }
 
+    private val emptyLyrics = YosParsedLyricData(
+        entries = emptyList(),
+        endTimes = emptyList(),
+        otherSideForLines = emptyList(),
+        transliterations = emptyList(),
+        subtitles = emptyList(),
+        isTtml = false,
+    )
+
     private fun applyParsedLyrics(parsedLyrics: YosParsedLyricData) {
         MediaViewModelObject.lrcEntries.value = parsedLyrics.entries
         MediaViewModelObject.otherSideForLines.clear()
@@ -1294,6 +1328,7 @@ class YosPlaybackService : MediaSessionService() {
             private val filteredListeners = HashMap<Player.Listener, Player.Listener>()
 
             override fun addListener(listener: Player.Listener) {
+                if (listener in filteredListeners) return
                 val filtered = UpcomingSourceUpdateFilter(player, listener)
                 filteredListeners[listener] = filtered
                 super.addListener(filtered)
@@ -1346,6 +1381,16 @@ class YosPlaybackService : MediaSessionService() {
                     }
 
                     trackInfoJob?.cancel()
+                    if (mediaId != trackInfoMediaId) {
+                        // A different song: don't leave the previous song's lyrics and
+                        // quality badge up while this one's load on IO. The selected
+                        // format is known now; tag-based fallbacks fill in after.
+                        trackInfoMediaId = mediaId
+                        applyParsedLyrics(emptyLyrics)
+                        MediaViewModelObject.isDolby.value = haveJOC
+                        MediaViewModelObject.samplingRate.intValue = samplingRate
+                        MediaViewModelObject.bitrate.intValue = bitrate
+                    }
                     trackInfoJob = serviceScope.launch {
                         runCatching {
                             val loaded = withContext(Dispatchers.IO) {
@@ -1550,6 +1595,9 @@ class YosPlaybackService : MediaSessionService() {
         listenHistoryTracker = null
         listenStatsTracker?.stop()
         listenStatsTracker = null
+        // Queue, history and stats writes were synchronous before they moved to the
+        // background writer; finish the queued ones before the process can go away.
+        yos.music.player.code.MediaController.flushPersist()
         mediaSession?.run {
             player.release()
             release()

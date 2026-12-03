@@ -218,6 +218,7 @@ fun NormalMusic(navController: NavController) {
                     musicList,
                     PlayListSortPreference.sort,
                     PlayListSortPreference.descending,
+                    SettingsLibrary.ArtistSplitSeparators,
                 ) {
                     val searching = useSearch.value
                     val query = searchText.value
@@ -802,7 +803,7 @@ fun NormalMusic(navController: NavController) {
 
 /** Sorts by the Songs sort setting. Reads the settings once; results are cached. */
 internal fun List<YosMediaItem>.sortX(): List<YosMediaItem> =
-    SongSortCache.sorted(this, SongSort, EnableDescending)
+    SongSortCache.sorted(this, SongSort, EnableDescending, SettingsLibrary.ArtistSplitSeparators)
 
 /**
  * Single-entry cache for [sortX], keyed on list identity and the sort settings.
@@ -814,18 +815,29 @@ internal object SongSortCache {
         val source: List<YosMediaItem>,
         val sort: Int,
         val descending: Boolean,
+        val separators: String,
         val sorted: List<YosMediaItem>,
     )
 
     @Volatile
     private var entry: Entry? = null
 
-    fun sorted(source: List<YosMediaItem>, sort: Int, descending: Boolean): List<YosMediaItem> {
+    /** [separators] is part of the key because the Artist sort uses each song's first split artist. */
+    fun sorted(
+        source: List<YosMediaItem>,
+        sort: Int,
+        descending: Boolean,
+        separators: String,
+    ): List<YosMediaItem> {
         entry?.let {
-            if (it.source === source && it.sort == sort && it.descending == descending) return it.sorted
+            if (it.source === source && it.sort == sort && it.descending == descending &&
+                it.separators == separators
+            ) {
+                return it.sorted
+            }
         }
         val result = sortSongs(source, sort, descending)
-        entry = Entry(source, sort, descending, result)
+        entry = Entry(source, sort, descending, separators, result)
         return result
     }
 

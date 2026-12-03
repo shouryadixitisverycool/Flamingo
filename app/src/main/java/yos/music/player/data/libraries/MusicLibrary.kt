@@ -111,12 +111,6 @@ object MusicLibrary {
     private val gson by lazy { GsonBuilder().registerTypeAdapter(Uri::class.java, UriTypeAdapter()).create() }
     private val mmkv by lazy { MMKV.mmkvWithID(mmkvID) }
 
-    private var cachedSongSource: List<YosMediaItem>? = null
-    private var cachedHiddenSongs: List<YosMediaItem>? = null
-    private var cachedFolders: List<Folder>? = null
-    private var cachedHiddenFolders: List<YosStringWrapper>? = null
-    private var cachedVisibleSongs: List<YosMediaItem>? = null
-
     var hideSongs by mutableDataSaverListStateOf(
         dataSaverInterface = SongListSaver,
         key = "hide_songs",
@@ -152,35 +146,48 @@ object MusicLibrary {
         dataSaverInterface = SongListSaver, key = "songs", initialValue = listOf<YosMediaItem>()
     )
 
+    // Inputs and result are published together in one write, so a reader on another thread
+    // (prewarm, background sort, search) never pairs new inputs with an old result.
+    private class VisibleSongs(
+        val source: List<YosMediaItem>,
+        val hiddenSongs: List<YosMediaItem>,
+        val folders: List<Folder>,
+        val hiddenFolders: List<YosStringWrapper>,
+        val visible: List<YosMediaItem>,
+    )
+
+    @Volatile
+    private var visibleSongsCache: VisibleSongs? = null
+
     val songs: List<YosMediaItem>
         get() {
-            if (
-                cachedSongSource === songSaver &&
-                cachedHiddenSongs === hideSongs &&
-                cachedFolders === folders &&
-                cachedHiddenFolders === hideFoldersSaver
-            ) {
-                cachedVisibleSongs?.let { return it }
+            // Read each state once: these reads also make composables observe them.
+            val source = songSaver
+            val hiddenSongs = hideSongs
+            val currentFolders = folders
+            val hiddenFolders = hideFoldersSaver
+            visibleSongsCache?.let {
+                if (it.source === source && it.hiddenSongs === hiddenSongs &&
+                    it.folders === currentFolders && it.hiddenFolders === hiddenFolders
+                ) {
+                    return it.visible
+                }
             }
 
-            val hiddenSongUris = hideSongs.mapNotNull { it.uri }.toSet()
-            val hiddenFolderPaths = hideFoldersSaver.map { it.value }.toSet()
-            val hiddenFolderSongUris = folders
+            val hiddenSongUris = hiddenSongs.mapNotNull { it.uri }.toSet()
+            val hiddenFolderPaths = hiddenFolders.map { it.value }.toSet()
+            val hiddenFolderSongUris = currentFolders
                 .asSequence()
                 .filter { it.path in hiddenFolderPaths }
                 .flatMap { it.songs.asSequence() }
                 .mapNotNull { it.uri }
                 .toSet()
 
-            val visibleSongs = songSaver.filter { song ->
+            val visibleSongs = source.filter { song ->
                 song.uri !in hiddenSongUris && song.uri !in hiddenFolderSongUris
             }
 
-            cachedSongSource = songSaver
-            cachedHiddenSongs = hideSongs
-            cachedFolders = folders
-            cachedHiddenFolders = hideFoldersSaver
-            cachedVisibleSongs = visibleSongs
+            visibleSongsCache = VisibleSongs(source, hiddenSongs, currentFolders, hiddenFolders, visibleSongs)
             return visibleSongs
         }
 
@@ -462,15 +469,15 @@ object MusicLibrary {
                 folders = it
             }
 
-            updatePlayList(
-                PlayListV1(
-                    playingMusicUris = MediaController.playingMusicList.value.orEmpty().mapNotNull { it.uri?.toString() },
-                    nextInQueueMusicUris = MediaController.nextInQueueMusicList.value.mapNotNull { it.uri?.toString() },
-                    historyMusicUris = MediaController.historyMusicList.value.mapNotNull { it.uri?.toString() },
-                    musicPlayingUri = MediaController.musicPlaying.value?.uri?.toString(),
-                    shuffleModeEnabled = MediaController.queueShuffleEnabled.value,
-                )
+            val playList = PlayListV1(
+                playingMusicUris = MediaController.playingMusicList.value.orEmpty().mapNotNull { it.uri?.toString() },
+                nextInQueueMusicUris = MediaController.nextInQueueMusicList.value.mapNotNull { it.uri?.toString() },
+                historyMusicUris = MediaController.historyMusicList.value.mapNotNull { it.uri?.toString() },
+                musicPlayingUri = MediaController.musicPlaying.value?.uri?.toString(),
+                shuffleModeEnabled = MediaController.queueShuffleEnabled.value,
             )
+            // Same writer as saveQueueState, so a queue save queued earlier can't land after this.
+            MediaController.persist { updatePlayList(playList) }
 
             result
         }
