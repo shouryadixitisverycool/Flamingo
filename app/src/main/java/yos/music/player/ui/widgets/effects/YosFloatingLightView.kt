@@ -6,7 +6,6 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PorterDuff
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.util.LruCache
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -26,7 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -122,17 +123,32 @@ fun YosFloatingLight(
         "${currentAlbum}_${if (NowplayingBackgroundEffect) "hi" else "lo"}"
     } else null
 
-    val resolvedBitmapState = remember(cacheKey) {
+    val resolvedBitmapState = remember {
         mutableStateOf(cacheKey?.let { ResolvedArtworkCache.get(it) })
     }
-    val resolvedImageBitmapState = remember(cacheKey) {
+    val resolvedImageBitmapState = remember {
         mutableStateOf(cacheKey?.let { ResolvedArtworkCache.getImageBitmap(it) })
+    }
+
+    val displayBitmap = if (currentAlbum == null) {
+        null
+    } else {
+        cacheKey?.let { ResolvedArtworkCache.get(it) } ?: resolvedBitmapState.value
+    }
+    val displayImageBitmap = if (currentAlbum == null) {
+        null
+    } else {
+        cacheKey?.let { ResolvedArtworkCache.getImageBitmap(it) } ?: resolvedImageBitmapState.value
     }
 
     val context = LocalContext.current
     YosWrapper {
         LaunchedEffect(currentAlbum, NowplayingBackgroundEffect) {
-            if (currentAlbum == null || cacheKey == null) return@LaunchedEffect
+            if (currentAlbum == null || cacheKey == null) {
+                resolvedBitmapState.value = null
+                resolvedImageBitmapState.value = null
+                return@LaunchedEffect
+            }
             ResolvedArtworkCache.get(cacheKey)?.let { cached ->
                 resolvedBitmapState.value = cached
                 resolvedImageBitmapState.value = ResolvedArtworkCache.getImageBitmap(cacheKey)
@@ -143,10 +159,9 @@ fun YosFloatingLight(
                 uri = currentAlbum,
                 highQuality = NowplayingBackgroundEffect
             )
-            if (resolvedBitmap != null) {
-                resolvedBitmapState.value = resolvedBitmap
-                resolvedImageBitmapState.value = ResolvedArtworkCache.getImageBitmap(cacheKey)
-            }
+            resolvedBitmapState.value = resolvedBitmap
+            resolvedImageBitmapState.value =
+                if (resolvedBitmap != null) ResolvedArtworkCache.getImageBitmap(cacheKey) else null
         }
     }
 
@@ -157,15 +172,15 @@ fun YosFloatingLight(
             }
         }
 
-        val useBackground = remember(cacheKey) {
+        val useBackground = remember("YosFloatingLight_useBackground") {
             derivedStateOf {
                 album() == null || resolvedImageBitmapState.value == null
             }
         }
 
         if (NowplayingBackgroundEffect) {
-            val drawable = remember(resolvedBitmapState.value) {
-                resolvedBitmapState.value?.toDrawable(context.resources)
+            val drawable = remember(displayBitmap) {
+                displayBitmap?.toDrawable(context.resources)
             }
             val lastOption = remember("YosFloatingLight_lastOption") {
                 mutableStateOf(Option.Init.name)
@@ -218,7 +233,7 @@ fun YosFloatingLight(
                 }
             }
         } else {
-            val imgBitmap = resolvedImageBitmapState.value
+            val imgBitmap = displayImageBitmap
             if (imgBitmap != null) {
                 Image(
                     bitmap = imgBitmap,
@@ -227,26 +242,34 @@ fun YosFloatingLight(
                     modifier = modifier
                 )
             } else {
-                Box(modifier = modifier.background(Color(0xFF141416)))
+                Box(modifier = modifier.background(Color.Black))
             }
         }
 
         YosWrapper {
-            val scrimAlpha = animateFloatAsState(
-                targetValue = if (lossEffect.value) 0.22f else 0f,
+            val alpha = animateFloatAsState(
+                targetValue = if (lossEffect.value) 0.618f else 0f,
                 animationSpec = tween(
-                    durationMillis = 120,
+                    durationMillis = 300,
                     easing = FastOutSlowInEasing
+                ),
+                label = "floating_light_overlay"
+            )
+            val showOverlay = remember { derivedStateOf { alpha.value > 0f } }
+            val overlayBitmap = displayImageBitmap
+            if (overlayBitmap != null && showOverlay.value) {
+                Image(
+                    bitmap = overlayBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            this.alpha = alpha.value
+                        },
+                    colorFilter = ColorFilter.tint(Color(0x33000000), BlendMode.Overlay)
                 )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        this.alpha = scrimAlpha.value
-                    }
-                    .background(Color.Black)
-            )
+            }
         }
     }
 }

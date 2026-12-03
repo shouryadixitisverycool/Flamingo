@@ -22,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -76,15 +77,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -95,15 +92,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -428,7 +425,7 @@ class MainActivity : BaseActivity() {
                                                 }
                                             }) {
 
-                                            composable(UI.HomePage) {
+                                            opaqueComposable(UI.HomePage) {
                                                 HomeNav(
                                                     navController,
                                                     pagerState,
@@ -437,90 +434,90 @@ class MainActivity : BaseActivity() {
                                                     nowLabel.value = it
                                                 }
                                             }
-                                            composable(UI.Library) {
+                                            opaqueComposable(UI.Library) {
                                                 Library(
                                                     navController
                                                 )
                                             }
 
-                                            composable(UI.PlayLists) {
+                                            opaqueComposable(UI.PlayLists) {
                                                 PlayLists(navController)
                                             }
-                                            composable(UI.NormalMusic) {
+                                            opaqueComposable(UI.NormalMusic) {
                                                 NormalMusic(navController)
                                             }
-                                            composable(UI.LocalAlbums) {
+                                            opaqueComposable(UI.LocalAlbums) {
                                                 LocalAlbums(
                                                     navController,
-                                                    this@composable
+                                                    this@opaqueComposable
                                                 )
                                             }
-                                            composable(UI.LocalArtists) {
+                                            opaqueComposable(UI.LocalArtists) {
                                                 LocalArtists(navController)
                                             }
-                                            composable(UI.ArtistInfo) {
+                                            opaqueComposable(UI.ArtistInfo) {
                                                 ArtistInfo(navController = navController)
                                             }
-                                            composable(UI.ArtistSongs) {
+                                            opaqueComposable(UI.ArtistSongs) {
                                                 ArtistSongs(navController)
                                             }
 
-                                            composable(UI.AlbumInfo) {
+                                            opaqueComposable(UI.AlbumInfo) {
                                                 AlbumInfo(
                                                     navController = navController,
-                                                    animatedContentScope = this@composable,
+                                                    animatedContentScope = this@opaqueComposable,
                                                 )
                                             }
 
-                                            composable(UI.StatsArtists) {
+                                            opaqueComposable(UI.StatsArtists) {
                                                 StatsArtists(navController)
                                             }
-                                            composable(UI.StatsAlbums) {
+                                            opaqueComposable(UI.StatsAlbums) {
                                                 StatsAlbums(navController)
                                             }
-                                            composable(UI.StatsTracks) {
+                                            opaqueComposable(UI.StatsTracks) {
                                                 StatsTracks(navController)
                                             }
 
-                                            composable(UI.Settings.Main) {
+                                            opaqueComposable(UI.Settings.Main) {
                                                 Settings(
                                                     navController
                                                 )
                                             }
-                                            composable(UI.Settings.LibraryOverview) {
+                                            opaqueComposable(UI.Settings.LibraryOverview) {
                                                 LibraryOverview(navController)
                                             }
-                                            composable(UI.Settings.ArtistSplit) {
+                                            opaqueComposable(UI.Settings.ArtistSplit) {
                                                 ArtistSplitSetting(navController)
                                             }
-                                            composable(UI.Settings.LyricGetter) {
+                                            opaqueComposable(UI.Settings.LyricGetter) {
                                                 LyricGetter(navController)
                                             }
-                                            composable(ExoplayerSetting) {
+                                            opaqueComposable(ExoplayerSetting) {
                                                 ExoPlayerSettings(navController)
                                             }
-                                            composable(UI.Settings.About) {
+                                            opaqueComposable(UI.Settings.About) {
                                                 About(
                                                     navController
                                                 )
                                             }
-                                            composable(UI.Settings.MediaCodec) {
+                                            opaqueComposable(UI.Settings.MediaCodec) {
                                                 MediaCodec(navController)
                                             }
 
-                                            composable(UI.Settings.LyricSetting) {
+                                            opaqueComposable(UI.Settings.LyricSetting) {
                                                 LyricSetting(navController)
                                             }
-                                            composable(UI.Settings.UserInterfaceSetting) {
+                                            opaqueComposable(UI.Settings.UserInterfaceSetting) {
                                                 UserInterfaceSetting(navController)
                                             }
-                                            composable(UI.Settings.AnimatedAlbumCoversSetting) {
+                                            opaqueComposable(UI.Settings.AnimatedAlbumCoversSetting) {
                                                 AnimatedAlbumCoversSetting(navController)
                                             }
-                                            composable(UI.Settings.AnimatedAlbumCoverBlacklist) {
+                                            opaqueComposable(UI.Settings.AnimatedAlbumCoverBlacklist) {
                                                 AnimatedAlbumCoverBlacklistSetting(navController)
                                             }
-                                            composable(UI.Settings.NotificationSetting) {
+                                            opaqueComposable(UI.Settings.NotificationSetting) {
                                                 NotificationSetting(navController)
                                             }
                                         }
@@ -728,13 +725,6 @@ class MainActivity : BaseActivity() {
                                         }
                                     }
 
-                                    val collapsedBarShape = remember(miniPlayerHeightPx) {
-                                        AnimatedBarRoundedShape(
-                                            cornerRadiusPx = with(density) { 12.dp.toPx() },
-                                            barHeightPx = miniPlayerHeightPx
-                                        )
-                                    }
-
                                     Surface(
                                         modifier = Modifier.graphicsLayer {
                                             val currentProgress = yosBottomSheetConfig.progress
@@ -742,22 +732,18 @@ class MainActivity : BaseActivity() {
                                                 ((parentHeight.intValue - miniPlayerHeightPx) * (1 - currentProgress))
 
                                             if (yosBottomSheetConfig.barShowCorner) {
-                                                if (currentProgress == 0f) {
-                                                    shape = collapsedBarShape
-                                                    clip = true
-                                                    shadowElevation = miniPlayerShadow
-                                                    spotShadowColor = Color.Black.copy(alpha = 0.2f)
-                                                } else {
-                                                    val barHeight = miniPlayerHeightPx + (parentHeight.intValue - miniPlayerHeightPx) * currentProgress
-                                                    shape = AnimatedBarRoundedShape(
-                                                        cornerRadiusPx = yosBottomSheetConfig.barShapeValue.dp.toPx(),
-                                                        barHeightPx = barHeight
+                                                val barHeight =
+                                                    miniPlayerHeightPx + (parentHeight.intValue - miniPlayerHeightPx) * currentProgress
+                                                shape = YosRoundedCornerShape(
+                                                    roundSize = yosBottomSheetConfig.barShapeValue.dp,
+                                                    mSize = Size(
+                                                        width = size.width,
+                                                        height = barHeight
                                                     )
-                                                    clip = true
-                                                    val shadowFade = (1f - (currentProgress / 0.1f)).coerceIn(0f, 1f)
-                                                    shadowElevation = miniPlayerShadow * shadowFade
-                                                    spotShadowColor = Color.Black.copy(alpha = 0.2f * shadowFade)
-                                                }
+                                                )
+                                                clip = true
+                                                shadowElevation = miniPlayerShadow
+                                                spotShadowColor = Color.Black.copy(alpha = 0.2f)
                                             } else {
                                                 clip = false
                                                 shadowElevation = 0f
@@ -1448,25 +1434,17 @@ private fun BluetoothDevice.isConnected(): Boolean
 
 }
 
-private class AnimatedBarRoundedShape(
-    private val cornerRadiusPx: Float,
-    private val barHeightPx: Float
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val h = barHeightPx.coerceIn(1f, size.height)
-        val r = cornerRadiusPx.coerceAtLeast(0f)
-        return Outline.Rounded(
-            RoundRect(
-                left = 0f,
-                top = 0f,
-                right = size.width,
-                bottom = h,
-                cornerRadius = CornerRadius(r, r)
-            )
-        )
+private fun NavGraphBuilder.opaqueComposable(
+    route: String,
+    content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit
+) {
+    composable(route) { backStackEntry ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            content(backStackEntry)
+        }
     }
 }
