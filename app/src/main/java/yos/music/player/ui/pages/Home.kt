@@ -72,6 +72,7 @@ import yos.music.player.data.libraries.defaultArtists
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.models.ImageViewModel
+import yos.music.player.data.models.YourMixState
 import yos.music.player.ui.UI
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.toUI
@@ -121,31 +122,54 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
     if (musicList.isEmpty()) {return}
 
     // Cached on the view model, so the mix stays put while the app is open.
-    val mixList = remember("YourMixCard_mixList") {
-        imageViewModel.yourMixList
+    val mixState = imageViewModel.yourMixState.value
+    val visibleMix = remember(mixState.songs, musicList) {
+        MusicLibrary.songsForUris(mixState.songs.mapNotNull { it.uri })
     }
 
+    val historyLoaded = ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value
+    val historyEnabled = SettingsLibrary.ListenHistory
+    val statsEmpty = ListenStatsManager.statsEvents.value.isEmpty()
+    val recentEmpty = ListenHistoryManager.recentlyPlayedSongs.value.isEmpty()
+
+    val historyInvalidated =
+        ((mixState.builtUsingStats || mixState.builtUsingRecent) && !historyEnabled) ||
+            (mixState.builtUsingStats && statsEmpty) ||
+            (mixState.builtUsingRecent && recentEmpty)
+    val lateHistoryLoad = !mixState.builtWithLoadedHistory && historyLoaded && !mixState.playedFromMix
+    val needsBuild = visibleMix.isEmpty() || historyInvalidated || lateHistoryLoad
+
     YosWrapper {
-        LaunchedEffect(musicList.isNotEmpty()) {
-            if (mixList.value.isNotEmpty()) return@LaunchedEffect
+        LaunchedEffect(needsBuild, historyEnabled, statsEmpty, recentEmpty) {
+            if (!needsBuild) return@LaunchedEffect
             // Building before saved history loads would hand a returning user the new-user mix.
-            withTimeoutOrNull(HISTORY_LOAD_WAIT_MS) {
-                snapshotFlow {
-                    ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value
-                }.first { it }
+            if (SettingsLibrary.ListenHistory &&
+                (!ListenStatsManager.isLoaded.value || !ListenHistoryManager.isLoaded.value)
+            ) {
+                withTimeoutOrNull(HISTORY_LOAD_WAIT_MS) {
+                    snapshotFlow {
+                        !SettingsLibrary.ListenHistory ||
+                            (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
+                    }.first { it }
+                }
             }
-            val historyEnabled = SettingsLibrary.ListenHistory
-            val playEvents = if (historyEnabled) ListenStatsManager.statsEvents.value else emptyList()
-            val recentlyPlayed = if (historyEnabled) ListenHistoryManager.recentlyPlayedSongs.value else emptyList()
-            val favourites = FavPlayListLibrary.favPlayList
-            val followedArtists = SettingsLibrary.FollowedArtists
+            val currentLibrary = runCatching { MusicLibrary.songs }.getOrDefault(emptyList())
+            if (currentLibrary.isEmpty()) return@LaunchedEffect
+
+            val enabledNow = SettingsLibrary.ListenHistory
+            val loadedAfterWait = !enabledNow ||
+                (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
+            val playEvents = if (enabledNow) ListenStatsManager.statsEvents.value else emptyList()
+            val recentlyPlayed = if (enabledNow) ListenHistoryManager.recentlyPlayedSongs.value else emptyList()
+            val favourites = FavPlayListLibrary.favPlayList.toList()
+            val followedArtists = SettingsLibrary.FollowedArtists.toList()
             val nowMs = System.currentTimeMillis()
             // One seed per local day: reopening the app doesn't reshuffle today's mix.
             // java.time needs API 26 and minSdk is 23.
             val localDay = (nowMs + TimeZone.getDefault().getOffset(nowMs)) / 86_400_000L
-            mixList.value = withContext(Dispatchers.Default) {
+            val built = withContext(Dispatchers.Default) {
                 YourMix.build(
-                    library = musicList,
+                    library = currentLibrary,
                     playEvents = playEvents,
                     recentlyPlayed = recentlyPlayed,
                     favourites = favourites,
@@ -156,12 +180,19 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
                     artistsOf = { it.artistsList ?: defaultArtists },
                 )
             }
+            imageViewModel.yourMixState.value = YourMixState(
+                songs = built,
+                builtWithLoadedHistory = loadedAfterWait,
+                builtUsingStats = enabledNow && playEvents.isNotEmpty(),
+                builtUsingRecent = enabledNow && recentlyPlayed.isNotEmpty(),
+                playedFromMix = false,
+            )
         }
     }
 
-    if (mixList.value.isEmpty()) {return}
+    if (visibleMix.isEmpty()) {return}
 
-    val pagerState = rememberPagerState(pageCount = { mixList.value.size })
+    val pagerState = rememberPagerState(pageCount = { visibleMix.size })
 
     Column(
         Modifier
@@ -182,16 +213,20 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
             state = pagerState,
             pageSize = PageSize.Fixed(HomeCardWidth + HomeCardSpacing),
             contentPadding = PaddingValues(start = 20.dp, end = 136.dp),
-            key = { pageIndex -> "$pageIndex:${mixList.value[pageIndex].uri}" },
+            key = { pageIndex -> "$pageIndex:${visibleMix[pageIndex].uri}" },
             beyondViewportPageCount = 1
         ) { page ->
-            val music = mixList.value[page]
+            val music = visibleMix[page]
             RecommendCardItem(music = music,
                 onClick = {
+                    val current = imageViewModel.yourMixState.value
+                    if (!current.playedFromMix) {
+                        imageViewModel.yourMixState.value = current.copy(playedFromMix = true)
+                    }
                     scope.launch(Dispatchers.IO) {
                         MediaController.prepare(
                             music,
-                            mixList.value
+                            visibleMix
                         )
                     }
                 })

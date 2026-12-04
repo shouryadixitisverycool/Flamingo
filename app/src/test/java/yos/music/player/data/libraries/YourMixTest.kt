@@ -85,14 +85,25 @@ class YourMixTest {
     }
 
     @Test
-    fun heavilyPlayedSongsShowUp() {
-        val library = List(500) { song(it) }
-        val loved = library.take(3)
-        val events = loved.flatMap { s -> List(20) { play(s, daysAgo = it.toDouble()) } }
-        repeat(20) { seed ->
+    fun heavilyPlayedSongsShowUpMoreOftenThanLightlyPlayedOnes() {
+        val library = List(200) { song(it) }
+        val heavy = library.take(3)
+        val light = library.subList(3, 33)
+        val events = heavy.flatMap { s -> List(20) { play(s, daysAgo = it.toDouble()) } } +
+            light.map { play(it, daysAgo = 10.0) }
+        var heavyPicks = 0
+        var lightPicks = 0
+        repeat(200) { seed ->
             val mix = build(library, events, seed = seed)
-            assertTrue("seed $seed: $mix", mix.containsAll(loved))
+            heavyPicks += mix.count { it in heavy }
+            lightPicks += mix.count { it in light }
         }
+        val heavyPerSong = heavyPicks / heavy.size.toDouble()
+        val lightPerSong = lightPicks / light.size.toDouble()
+        assertTrue(
+            "heavy/song=$heavyPerSong light/song=$lightPerSong",
+            heavyPerSong > lightPerSong * 2.0,
+        )
     }
 
     @Test
@@ -226,15 +237,75 @@ class YourMixTest {
     }
 
     @Test
-    fun justPlayedSongsRarelyLead() {
+    fun onScreenRecentlyPlayedSongsRarelyLead() {
         val library = List(100) { song(it) }
-        val justPlayed = library.take(3)
-        val played = library.take(10)
-        val events = played.map { play(it) }
+        val onScreenRecent = library.take(YourMix.RECENT_PENALTY_COUNT)
+        val olderPlayed = library.subList(YourMix.RECENT_PENALTY_COUNT, YourMix.RECENT_PENALTY_COUNT + 10)
+        val events = (onScreenRecent + olderPlayed).map { play(it) }
         var leads = 0
-        repeat(200) { seed -> if (build(library, events, recent = justPlayed, seed = seed).first() in justPlayed) leads++ }
-        // Without the penalty, 3 of 10 equally played songs would lead about 60 times.
-        assertTrue("just-played leads: $leads of 200", leads < 30)
+        repeat(200) { seed ->
+            if (build(library, events, recent = onScreenRecent, seed = seed).first() in onScreenRecent) leads++
+        }
+        // Without the penalty, 10 of 20 equally played songs would lead about 100 times.
+        assertTrue("on-screen recent leads: $leads of 200", leads < 50)
+    }
+
+    @Test
+    fun familiarTopsUpWhenDiscoveryRunsShort() {
+        val library = List(20) { song(it) }
+        val played = library.take(18)
+        val events = played.map { play(it) }
+        val mix = build(library, events)
+        assertEquals(YourMix.DEFAULT_SIZE, mix.size)
+        assertEquals(8, mix.count { it in played })
+        assertEquals(2, mix.count { it !in played })
+    }
+
+    @Test
+    fun deletedSongsInHistoryAreIgnoredAndDoNotSquashWeights() {
+        val library = List(40) { song(it) }
+        val deleted = song(999)
+        val heavy = library.take(3)
+        val light = library.subList(3, 23)
+        val events = List(500) { play(deleted) } +
+            heavy.flatMap { s -> List(15) { play(s) } } +
+            light.map { play(it, daysAgo = 20.0) }
+        var heavyPicks = 0
+        var lightPicks = 0
+        repeat(200) { seed ->
+            val mix = build(library, events, recent = listOf(deleted), favourites = listOf(deleted), seed = seed)
+            assertTrue(deleted !in mix)
+            heavyPicks += mix.count { it in heavy }
+            lightPicks += mix.count { it in light }
+        }
+        val heavyPerSong = heavyPicks / heavy.size.toDouble()
+        val lightPerSong = lightPicks / light.size.toDouble()
+        assertTrue(
+            "heavy/song=$heavyPerSong light/song=$lightPerSong",
+            heavyPerSong > lightPerSong * 2.0,
+        )
+    }
+
+    @Test
+    fun unknownArtistsDoNotShareCapOrAffinity() {
+        val untagged = List(6) { song(it, artist = defaultArtistsName) } +
+            List(4) { song(10 + it, artist = "<unknown>") }
+        val tagged = List(20) { song(100 + it) }
+        val playedUntagged = untagged.take(6)
+        val events = playedUntagged.map { play(it) }
+        val affinity = YourMix.artistAffinity(
+            songs = untagged + tagged,
+            playWeights = YourMix.decayedPlayWeights(events, now),
+            favouriteKeys = emptySet(),
+            followedArtists = listOf(defaultArtistsName, "<unknown>", ""),
+            keyOf = keyOf,
+            artistsOf = artistsOf,
+        )
+        assertEquals(emptyMap<String, Double>(), affinity)
+
+        val mix = build(untagged + tagged, events)
+        // All 6 played untagged songs are the entire familiar pool and should not be capped at 2.
+        assertEquals(6, mix.count { it in playedUntagged })
     }
 
     @Test

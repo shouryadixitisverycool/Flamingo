@@ -32,13 +32,18 @@ internal object YourMix
     /** Per primary artist. Relaxed only when the library can't fill the mix otherwise. */
     const val MAX_PER_ARTIST = 2
 
-    /** The newest entries of the recently played list. Home shows them right below the mix. */
-    const val JUST_PLAYED_COUNT = 3
+    /** Matches Recently Played's display limit on Home so the two rows overlap less. */
+    const val RECENT_PENALTY_COUNT = 10
 
     /** Songs added within this window get a small discovery boost. */
     const val NEW_SONG_WINDOW_DAYS = 30.0
 
     private const val DAY_MS = 86_400_000.0
+
+    private fun isKnownArtist(artist: String): Boolean =
+        artist.isNotBlank() &&
+            artist != defaultArtistsName &&
+            !artist.equals("<unknown>", ignoreCase = true)
 
     fun build(
         library: List<YosMediaItem>,
@@ -60,12 +65,10 @@ internal object YourMix
         val playWeights = decayedPlayWeights(playEvents, nowMs)
         val favouriteKeys = favourites.mapNotNullTo(HashSet()) { keyOf(it) }
         val recentKeys = recentlyPlayed.mapNotNull { keyOf(it) }.distinct()
-        val justPlayedKeys = recentKeys.take(JUST_PLAYED_COUNT).toHashSet()
-        val recentRank = HashMap<String, Int>().apply {
-            recentKeys.forEachIndexed { index, key -> putIfAbsent(key, index) }
-        }
+        val recentKeySet = recentKeys.toHashSet()
+        val onScreenRecentKeys = recentKeys.take(RECENT_PENALTY_COUNT).toHashSet()
         val artistAffinity = artistAffinity(songs, playWeights, favouriteKeys, followedArtists, keyOf, artistsOf)
-        val maxPlayWeight = playWeights.values.maxOrNull() ?: 0.0
+        val maxPlayWeight = songs.maxOfOrNull { playWeights[keyOf(it)!!] ?: 0.0 } ?: 0.0
         val newestAddMs = songs.mapNotNull { it.addDate }.maxOrNull()
 
         val familiar = ArrayList<Candidate>()
@@ -75,18 +78,18 @@ internal object YourMix
             val key = keyOf(song)!!
             val playWeight = playWeights[key] ?: 0.0
             val isFavourite = key in favouriteKeys
-            val affinity = artistsOf(song).maxOfOrNull { artistAffinity[it] ?: 0.0 } ?: 0.0
-            val primaryArtist = artistsOf(song).firstOrNull() ?: ""
+            val knownArtists = artistsOf(song).filter(::isKnownArtist)
+            val affinity = knownArtists.maxOfOrNull { artistAffinity[it] ?: 0.0 } ?: 0.0
+            val primaryArtist = knownArtists.firstOrNull()
 
-            if (playWeight > 0.0 || isFavourite || key in recentRank)
+            if (playWeight > 0.0 || isFavourite || key in recentKeySet)
             {
                 var weight = 0.1
                 if (maxPlayWeight > 0.0) {weight += ln(1.0 + playWeight) / ln(1.0 + maxPlayWeight)}
                 if (isFavourite) {weight += 0.6}
                 weight += 0.4 * affinity
-                recentRank[key]?.let { rank -> weight += 0.3 * (1.0 - rank.toDouble() / recentKeys.size) }
-                // Still eligible, but rarely: the user just heard it and it's on screen below.
-                if (key in justPlayedKeys) {weight *= 0.15}
+                // Still eligible, but rarely: Recently Played already shows it below.
+                if (key in onScreenRecentKeys) {weight *= 0.15}
                 familiar += Candidate(song, primaryArtist, weight)
             }
             else
@@ -104,9 +107,16 @@ internal object YourMix
         val pickedFamiliar = takeWithArtistCap(familiarOrder, familiarTarget, artistCounts)
         val pickedDiscovery = takeWithArtistCap(discoveryOrder, size - pickedFamiliar.size, artistCounts)
         // One pool ran short: let the other fill in.
-        val topUpFamiliar = takeWithArtistCap(
-            familiarOrder.filterNot { it in pickedFamiliar }, size - pickedFamiliar.size - pickedDiscovery.size, artistCounts
-        )
+        val remaining = size - pickedFamiliar.size - pickedDiscovery.size
+        val topUpFamiliar = if (remaining > 0)
+        {
+            val pickedFamiliarSet = pickedFamiliar.toHashSet()
+            takeWithArtistCap(familiarOrder.filterNot { it in pickedFamiliarSet }, remaining, artistCounts)
+        }
+        else
+        {
+            emptyList()
+        }
         val familiarPart = pickedFamiliar + topUpFamiliar
         var mix = interleave(familiarPart, pickedDiscovery)
 
@@ -154,12 +164,15 @@ internal object YourMix
             var signal = playWeights[key] ?: 0.0
             if (key in favouriteKeys) {signal += 1.0}
             if (signal == 0.0) {continue}
-            val artists = artistsOf(song).distinct()
+            val artists = artistsOf(song).filter(::isKnownArtist).distinct()
             if (artists.isEmpty()) {continue}
             for (artist in artists) {raw[artist] = (raw[artist] ?: 0.0) + signal / artists.size}
         }
         val top = max(raw.values.maxOrNull() ?: 0.0, 1.0)
-        for (artist in followedArtists) {raw[artist] = (raw[artist] ?: 0.0) + top}
+        for (artist in followedArtists)
+        {
+            if (isKnownArtist(artist)) {raw[artist] = (raw[artist] ?: 0.0) + top}
+        }
         val maxRaw = raw.values.maxOrNull() ?: return emptyMap()
         return raw.mapValues { it.value / maxRaw }
     }
@@ -174,7 +187,7 @@ internal object YourMix
         return (1.0 - age / windowUnits).coerceAtLeast(0.0)
     }
 
-    private data class Candidate(val song: YosMediaItem, val primaryArtist: String, val weight: Double)
+    private data class Candidate(val song: YosMediaItem, val primaryArtist: String?, val weight: Double)
 
     /**
      * Weighted random order without replacement (Efraimidis and Spirakis): each item draws
@@ -197,9 +210,13 @@ internal object YourMix
         for (candidate in ordered)
         {
             if (taken.size >= count) {break}
-            val used = artistCounts[candidate.primaryArtist] ?: 0
-            if (used >= MAX_PER_ARTIST) {continue}
-            artistCounts[candidate.primaryArtist] = used + 1
+            val artist = candidate.primaryArtist
+            if (artist != null)
+            {
+                val used = artistCounts[artist] ?: 0
+                if (used >= MAX_PER_ARTIST) {continue}
+                artistCounts[artist] = used + 1
+            }
             taken += candidate
         }
         return taken
