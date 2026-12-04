@@ -6,5 +6,5 @@ import androidx.lifecycle.ViewModel
 import yos.music.player.data.libraries.YosMediaItem
 
 class ImageViewModel : ViewModel() {
-    val recommendMusicList: MutableState<List<YosMediaItem>> = mutableStateOf(emptyList())
+    val yourMixList: MutableState<List<YosMediaItem>> = mutableStateOf(emptyList())
 }

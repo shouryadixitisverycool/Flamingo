@@ -41,6 +41,9 @@ object ListenStatsManager
     @Volatile
     private var eventsLoaded = false
 
+    /** Observable twin of eventsLoaded, for UI that should wait for the first load. */
+    val isLoaded = mutableStateOf(false)
+
     suspend fun loadEvents()
     {
         if (eventsLoaded) {return}
@@ -67,6 +70,7 @@ object ListenStatsManager
             invalidateStatsCache()
         }
         eventsLoaded = true
+        isLoaded.value = true
     }
 
     private fun decodeEventList(storageKey: String): List<ListenStatsEvent>
