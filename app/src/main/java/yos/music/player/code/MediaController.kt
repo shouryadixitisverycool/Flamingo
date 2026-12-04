@@ -1359,6 +1359,9 @@ class YosPlaybackService : MediaSessionService() {
 
             override fun isPlaying(): Boolean = engine.isPlayingForSession
 
+            override fun getPlaybackSuppressionReason(): Int =
+                engine.playbackSuppressionReasonForSession
+
             // The engine drives the player's volume for fades. Controllers see
             // and set only their own volume.
             override fun getVolume(): Float = engine.userVolume
@@ -1476,6 +1479,7 @@ class YosPlaybackService : MediaSessionService() {
                     sessionPlayer = this,
                     sessionPlayWhenReady = { engine.playWhenReadyForSession },
                     sessionIsPlaying = { engine.isPlayingForSession },
+                    sessionPlaybackSuppressionReason = { engine.playbackSuppressionReasonForSession },
                 )
                 filteredListeners[listener] = filtered
                 super.addListener(filtered)

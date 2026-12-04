@@ -127,18 +127,19 @@ object CrossfadePolicy {
     }
 
     /**
-     * True when [next] is a later track of the same album as [current], so the
-     * two were likely meant to play back to back without a gap. Tracks of one
-     * album that play out of album order (shuffle, a hand-built queue) still
-     * crossfade.
+     * True when [next] immediately follows [current] in the same album (next
+     * track on the same disc, or track 1 of the next disc), so albums mastered
+     * for gapless playback stay gapless. Shuffled, repeated, or untagged tracks
+     * still crossfade.
      */
     fun isGaplessAlbumTransition(current: CrossfadeTrack, next: CrossfadeTrack): Boolean {
         if (!sameAlbum(current, next)) return false
-        val currentTrack = current.trackNumber ?: return true
-        val nextTrack = next.trackNumber ?: return true
-        val currentDisc = current.discNumber ?: 1
-        val nextDisc = next.discNumber ?: 1
-        return nextDisc > currentDisc || (nextDisc == currentDisc && nextTrack > currentTrack)
+        val currentTrack = current.trackNumber?.takeIf { it > 0 } ?: return false
+        val nextTrack = next.trackNumber?.takeIf { it > 0 } ?: return false
+        val currentDisc = current.discNumber?.takeIf { it > 0 } ?: 1
+        val nextDisc = next.discNumber?.takeIf { it > 0 } ?: 1
+        return (nextDisc == currentDisc && nextTrack == currentTrack + 1) ||
+            (nextDisc == currentDisc + 1 && nextTrack == 1)
     }
 
     private fun sameAlbum(a: CrossfadeTrack, b: CrossfadeTrack): Boolean {

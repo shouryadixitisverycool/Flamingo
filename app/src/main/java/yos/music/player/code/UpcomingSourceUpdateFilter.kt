@@ -57,10 +57,13 @@ internal class UpcomingSourceUpdateFilter(
     private val sessionPlayer: Player = player,
     private val sessionPlayWhenReady: (() -> Boolean)? = null,
     private val sessionIsPlaying: (() -> Boolean)? = null,
+    private val sessionPlaybackSuppressionReason: (() -> Int)? = null,
 ) : Player.Listener {
     private var lastForwarded: Timeline = Timeline.EMPTY
     private var lastPlayWhenReady: Boolean = sessionPlayWhenReady?.invoke() ?: player.playWhenReady
     private var lastIsPlaying: Boolean = sessionIsPlaying?.invoke() ?: player.isPlaying
+    private var lastPlaybackSuppressionReason: Int =
+        sessionPlaybackSuppressionReason?.invoke() ?: player.playbackSuppressionReason
     // Per ExoPlayer event batch; onEvents ends a batch and resets all of them.
     private var droppedTimelineChange = false
     private var forwardedTimelineChange = false
@@ -68,12 +71,15 @@ internal class UpcomingSourceUpdateFilter(
     private var forwardedPlayWhenReady = false
     private var droppedIsPlaying = false
     private var forwardedIsPlaying = false
+    private var droppedSuppressionReason = false
+    private var forwardedSuppressionReason = false
     private val window = Timeline.Window()
     private val lastWindow = Timeline.Window()
 
     /**
-     * Pushes a logical play/pause transition (such as starting or cancelling a fade-out)
-     * to the wrapped listener right away, before the underlying player changes state.
+     * Pushes a logical play/pause or suppression-reason transition (such as
+     * starting/cancelling a fade-out or entering transient focus loss) to the
+     * wrapped listener right away, before the underlying player changes state.
      */
     fun syncSessionPlayState(reason: Int) {
         val flags = FlagSet.Builder()
@@ -83,6 +89,13 @@ internal class UpcomingSourceUpdateFilter(
             lastPlayWhenReady = newPlayWhenReady
             delegate.onPlayWhenReadyChanged(newPlayWhenReady, reason)
             flags.add(Player.EVENT_PLAY_WHEN_READY_CHANGED)
+            changed = true
+        }
+        val newSuppressionReason = sessionPlaybackSuppressionReason?.invoke()
+        if (newSuppressionReason != null && newSuppressionReason != lastPlaybackSuppressionReason) {
+            lastPlaybackSuppressionReason = newSuppressionReason
+            delegate.onPlaybackSuppressionReasonChanged(newSuppressionReason)
+            flags.add(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)
             changed = true
         }
         val newIsPlaying = sessionIsPlaying?.invoke()
@@ -139,13 +152,17 @@ internal class UpcomingSourceUpdateFilter(
             events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
         val stripIsPlaying = droppedIsPlaying && !forwardedIsPlaying &&
             events.contains(Player.EVENT_IS_PLAYING_CHANGED)
+        val stripSuppressionReason = droppedSuppressionReason && !forwardedSuppressionReason &&
+            events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)
         droppedTimelineChange = false
         forwardedTimelineChange = false
         droppedPlayWhenReady = false
         forwardedPlayWhenReady = false
         droppedIsPlaying = false
         forwardedIsPlaying = false
-        if (stripTimeline || stripVolume || stripPlayWhenReady || stripIsPlaying) {
+        droppedSuppressionReason = false
+        forwardedSuppressionReason = false
+        if (stripTimeline || stripVolume || stripPlayWhenReady || stripIsPlaying || stripSuppressionReason) {
             val flags = FlagSet.Builder()
             for (i in 0 until events.size()) {
                 val event = events.get(i)
@@ -153,6 +170,7 @@ internal class UpcomingSourceUpdateFilter(
                 if (stripVolume && event == Player.EVENT_VOLUME_CHANGED) continue
                 if (stripPlayWhenReady && event == Player.EVENT_PLAY_WHEN_READY_CHANGED) continue
                 if (stripIsPlaying && event == Player.EVENT_IS_PLAYING_CHANGED) continue
+                if (stripSuppressionReason && event == Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED) continue
                 flags.add(event)
             }
             val remaining = flags.build()
@@ -186,8 +204,16 @@ internal class UpcomingSourceUpdateFilter(
         forwardedPlayWhenReady = true
         delegate.onPlayWhenReadyChanged(effective, reason)
     }
-    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) =
-        delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+        val effective = sessionPlaybackSuppressionReason?.invoke() ?: playbackSuppressionReason
+        if (sessionPlaybackSuppressionReason != null && effective == lastPlaybackSuppressionReason) {
+            droppedSuppressionReason = true
+            return
+        }
+        lastPlaybackSuppressionReason = effective
+        forwardedSuppressionReason = true
+        delegate.onPlaybackSuppressionReasonChanged(effective)
+    }
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         val effective = sessionIsPlaying?.invoke() ?: isPlaying
         if (sessionIsPlaying != null && effective == lastIsPlaying) {

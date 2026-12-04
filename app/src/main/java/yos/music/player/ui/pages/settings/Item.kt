@@ -169,10 +169,7 @@ fun DefaultItem(
             )
             .padding(horizontal = 15.dp, vertical = 11.dp)
             .graphicsLayer {
-                if (!enabled) {
-                    // compositingStrategy = CompositingStrategy.Offscreen
-                    alpha = 0.6f
-                }
+                alpha = if (enabled) 1f else 0.6f
             },
         verticalAlignment = Alignment.CenterVertically
     ) {

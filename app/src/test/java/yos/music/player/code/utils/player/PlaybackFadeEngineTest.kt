@@ -66,33 +66,66 @@ class PlaybackFadeEngineTest {
         override var sleepTimerOption: SleepTimerOption? = null,
     ) : FadeSettings
 
-    private class FakeFocusControl(var grantOnRequest: Boolean = true) : AudioFocusControl {
+    private class FakeFocusControl(var nextGrant: AudioFocusGrant = AudioFocusGrant.GRANTED) : AudioFocusControl {
         private var listener: ((AudioFocusEvent) -> Unit)? = null
         var requests = 0
         var abandons = 0
         var held = false
+        var registered = false
 
         override fun setListener(listener: ((AudioFocusEvent) -> Unit)?) {
             this.listener = listener
         }
 
-        override fun requestFocus(): Boolean {
+        override fun requestFocus(): AudioFocusGrant {
+            if (held) return AudioFocusGrant.GRANTED
             requests++
-            if (grantOnRequest) held = true
-            return grantOnRequest
+            return when (nextGrant) {
+                AudioFocusGrant.GRANTED -> {
+                    held = true
+                    registered = true
+                    AudioFocusGrant.GRANTED
+                }
+                AudioFocusGrant.DELAYED -> {
+                    held = false
+                    registered = true
+                    AudioFocusGrant.DELAYED
+                }
+                AudioFocusGrant.FAILED -> {
+                    held = false
+                    AudioFocusGrant.FAILED
+                }
+            }
+        }
+
+        override fun markLost() {
+            held = false
         }
 
         override fun abandonFocus() {
+            if (!held && !registered) return
             abandons++
             held = false
+            registered = false
         }
 
         override fun release() {
             listener = null
-            if (held) abandonFocus()
+            abandonFocus()
         }
 
         fun dispatch(event: AudioFocusEvent) {
+            when (event) {
+                AudioFocusEvent.GAIN -> {
+                    held = true
+                    registered = true
+                }
+                AudioFocusEvent.LOSS,
+                AudioFocusEvent.LOSS_TRANSIENT -> {
+                    held = false
+                }
+                AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK -> Unit
+            }
             listener?.invoke(event)
         }
     }
@@ -114,11 +147,13 @@ class PlaybackFadeEngineTest {
         override var playWhenReady: Boolean = true
         override var isPlaying: Boolean = true
         override var playbackState: Int = Player.STATE_READY
+        override var playbackSuppressionReason: Int = Player.PLAYBACK_SUPPRESSION_REASON_NONE
         override var repeatMode: Int = Player.REPEAT_MODE_OFF
         override var currentPosition: Long = 20_000L
         override var currentMediaItemIndex: Int = 0
         override var volume: Float = 1f
 
+        var bufferOnNext = false
         var playCalls = 0
         var pauseCalls = 0
         var seekNextCalls = 0
@@ -173,7 +208,14 @@ class PlaybackFadeEngineTest {
             val next = nextIndexFrom(currentMediaItemIndex) ?: return
             currentMediaItemIndex = next
             currentPosition = 0L
+            if (bufferOnNext) {
+                playbackState = Player.STATE_BUFFERING
+                isPlaying = false
+            }
             listeners.toList().forEach { it.onMediaItemTransition() }
+            if (bufferOnNext) {
+                listeners.toList().forEach { it.onIsPlayingChanged(false) }
+            }
         }
 
         fun emitIsPlaying(playing: Boolean) {
@@ -220,8 +262,13 @@ class PlaybackFadeEngineTest {
         var stopCalls = 0
         var releaseCalls = 0
 
-        /** Override to simulate an inaccurate VBR seek or unseekable stream. */
+        /** Override to simulate an unseekable source landing at the wrong position. */
         var simulatedLandingPosition: Long? = null
+
+        fun emitPlaybackState(state: Int) {
+            playbackState = state
+            listeners.toList().forEach { it.onPlaybackStateChanged(state) }
+        }
 
         override fun prepare(source: Any, startPositionMs: Long) {
             prepareCalls++
@@ -429,10 +476,11 @@ class PlaybackFadeEngineTest {
     }
 
     @Test
-    fun transientFocusLossPausesAndDropsTailThenResumesOnGain() {
+    fun transientFocusLossKeepsSessionForegroundStateAndResumesOnGain() {
         val h = createHarness()
         h.engine.play()
         assertTrue(h.focus.held)
+        assertTrue(h.focus.registered)
 
         h.main.currentPosition = 92_000L
         h.scheduler.advanceAndRun(1_000L)
@@ -443,12 +491,91 @@ class PlaybackFadeEngineTest {
         h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT)
         assertFalse(h.main.playWhenReady)
         assertEquals(1, h.tails[0].stopCalls)
-        // Focus stays held during transient loss so we receive GAIN.
-        assertTrue(h.focus.held)
+        // Session stays playWhenReady=true with transient suppression so foreground service stays alive.
+        assertTrue(h.engine.playWhenReadyForSession)
+        assertFalse(h.engine.isPlayingForSession)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+            h.engine.playbackSuppressionReasonForSession,
+        )
+        // Focus is no longer held, but remains registered so GAIN will arrive.
+        assertFalse(h.focus.held)
+        assertTrue(h.focus.registered)
 
         h.focus.dispatch(AudioFocusEvent.GAIN)
         assertTrue(h.main.playWhenReady)
         assertTrue(h.engine.playWhenReadyForSession)
+        assertTrue(h.engine.isPlayingForSession)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            h.engine.playbackSuppressionReasonForSession,
+        )
+    }
+
+    @Test
+    fun playDuringTransientFocusLossAsksSystemAgainAndDoesNotPlayOverCall() {
+        val h = createHarness()
+        h.engine.play()
+        val initialRequests = h.focus.requests
+
+        h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT)
+        assertFalse(h.main.playWhenReady)
+
+        // System refuses focus during an active call.
+        h.focus.nextGrant = AudioFocusGrant.FAILED
+        h.engine.play()
+        assertEquals(initialRequests + 1, h.focus.requests)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.engine.playWhenReadyForSession)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            h.engine.playbackSuppressionReasonForSession,
+        )
+        assertFalse(h.focus.registered)
+    }
+
+    @Test
+    fun delayedFocusGrantWaitsForGainAndAbandonsIfPaused() {
+        val main = FakeMainPlayer().apply {
+            playWhenReady = false
+            isPlaying = false
+        }
+        val focus = FakeFocusControl(nextGrant = AudioFocusGrant.DELAYED)
+        val h = createHarness(main = main, focus = focus)
+
+        h.engine.play()
+        assertFalse(h.main.playWhenReady)
+        assertTrue(h.engine.playWhenReadyForSession)
+        assertFalse(h.engine.isPlayingForSession)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+            h.engine.playbackSuppressionReasonForSession,
+        )
+        assertTrue(h.focus.registered)
+
+        // Pausing before GAIN must abandon the delayed focus request.
+        h.engine.pause()
+        assertFalse(h.focus.registered)
+        assertFalse(h.engine.playWhenReadyForSession)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            h.engine.playbackSuppressionReasonForSession,
+        )
+
+        // Even if a late GAIN arrives, playback must not resume and focus is released.
+        h.focus.dispatch(AudioFocusEvent.GAIN)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.focus.held)
+
+        // Starting again with DELAYED and receiving GAIN starts playback.
+        h.engine.play()
+        assertFalse(h.main.playWhenReady)
+        h.focus.dispatch(AudioFocusEvent.GAIN)
+        assertTrue(h.main.playWhenReady)
+        assertEquals(
+            Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            h.engine.playbackSuppressionReasonForSession,
+        )
     }
 
     @Test
@@ -457,13 +584,41 @@ class PlaybackFadeEngineTest {
         h.engine.play()
         h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT)
         assertFalse(h.main.playWhenReady)
-        assertTrue(h.focus.held)
+        assertTrue(h.focus.registered)
 
         h.engine.pause()
-        assertFalse(h.focus.held)
+        assertFalse(h.focus.registered)
+        assertFalse(h.engine.playWhenReadyForSession)
 
         h.focus.dispatch(AudioFocusEvent.GAIN)
         assertFalse(h.main.playWhenReady)
+        assertFalse(h.focus.held)
+    }
+
+    @Test
+    fun playbackReacquiresFocusAfterStateEndedWhenSeekingBack() {
+        val h = createHarness()
+        h.engine.play()
+        assertTrue(h.focus.held)
+        val requestsAfterPlay = h.focus.requests
+
+        // Queue reaches STATE_ENDED -> focus is released while playWhenReady stays true.
+        h.main.emitPlaybackState(Player.STATE_ENDED)
+        assertFalse(h.focus.held)
+        assertTrue(h.main.playWhenReady)
+
+        // User seeks back without calling play(): transitioning to STATE_READY re-requests focus.
+        h.main.emitPlaybackState(Player.STATE_READY)
+        assertEquals(requestsAfterPlay + 1, h.focus.requests)
+        assertTrue(h.focus.held)
+        assertTrue(h.main.playWhenReady)
+
+        // If focus is denied on re-acquisition, playback pauses.
+        h.main.emitPlaybackState(Player.STATE_ENDED)
+        h.focus.nextGrant = AudioFocusGrant.FAILED
+        h.main.emitPlaybackState(Player.STATE_BUFFERING)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.engine.playWhenReadyForSession)
     }
 
     // 5. End-of-queue sleep timer skips crossfade into the last track
@@ -537,17 +692,93 @@ class PlaybackFadeEngineTest {
     // 7. Resync threshold & duration drift tolerance
 
     @Test
-    fun tightResyncThresholdRealignsTailOnPositiveOrNegativeDrift() {
+    fun resyncSkipsNormalTickJitterAndRealignsLargeDrift() {
         val h = createHarness()
         h.main.currentPosition = 92_000L
         h.scheduler.advanceAndRun(1_000L)
         assertEquals(94_000L, h.tails[0].currentPosition)
 
-        // Main player woke 45ms past start (> 30ms threshold): tail resyncs.
+        // 45ms jitter is within RESYNC_THRESHOLD_MS (120ms): no redundant tail seek.
         h.main.currentPosition = 94_045L
         h.scheduler.advanceAndRun(40L)
+        assertEquals(0, h.tails[0].seekCalls)
+
+        // Finish first crossfade, then simulate a 150ms wakeup stall on the next track.
+        h.scheduler.advanceAndRun(6_100L)
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_150L
+        h.scheduler.advanceAndRun(40L)
         assertEquals(1, h.tails[0].seekCalls)
-        assertEquals(94_045L, h.tails[0].lastSeekPos)
+        assertEquals(94_150L, h.tails[0].lastSeekPos)
+    }
+
+    @Test
+    fun crossfadeHoldsTailUntilBufferingIncomingTrackStartsPlaying() {
+        val main = FakeMainPlayer().apply { bufferOnNext = true }
+        val h = createHarness(main = main)
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+
+        // Main is buffering the next track: tail stays at 1.0 and main stays muted at 0.0.
+        assertEquals(1, h.tails[0].playCalls)
+        assertEquals(1f, h.tails[0].volume, eps)
+        assertEquals(0f, h.main.volume, eps)
+
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1f, h.tails[0].volume, eps)
+        assertEquals(0f, h.main.volume, eps)
+
+        // Incoming track starts playing after 1s of buffering: equal-power ramps run over remaining 5s.
+        h.main.playbackState = Player.STATE_READY
+        h.main.emitIsPlaying(true)
+        h.scheduler.advanceAndRun(2_500L)
+        assertEquals(0.707f, h.main.volume, 0.03f)
+        assertEquals(0.707f, h.tails[0].volume, 0.03f)
+
+        h.scheduler.advanceAndRun(2_600L)
+        assertEquals(1f, h.main.volume, eps)
+        assertEquals(1, h.tails[0].stopCalls)
+    }
+
+    @Test
+    fun tailEndingWhileIncomingTrackStillBuffersRestoresIncomingVolume() {
+        val main = FakeMainPlayer().apply { bufferOnNext = true }
+        val h = createHarness(main = main)
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(0f, h.main.volume, eps)
+
+        // Tail finishes before incoming track ever becomes ready.
+        h.tails[0].emitPlaybackState(Player.STATE_ENDED)
+        assertEquals(1f, h.main.volume, eps)
+    }
+
+    @Test
+    fun tailEndedWithCrossfadeOffDefersReleaseUntilNextTick() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.tails[0].playCalls)
+
+        // User turns crossfade off while a crossfade is active.
+        h.settings.crossfadeDurationMs = 0L
+        h.engine.onSettingsChanged()
+        assertEquals(0, h.tails[0].releaseCalls)
+
+        // Tail reaches STATE_ENDED: must not call release() synchronously inside its own listener.
+        h.tails[0].emitPlaybackState(Player.STATE_ENDED)
+        assertEquals(0, h.tails[0].releaseCalls)
+
+        // Next looper tick destroys the tail cleanly.
+        h.scheduler.runDue()
+        assertEquals(1, h.tails[0].releaseCalls)
     }
 
     @Test

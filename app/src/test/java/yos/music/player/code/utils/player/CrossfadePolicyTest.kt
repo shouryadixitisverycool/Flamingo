@@ -101,8 +101,9 @@ class CrossfadePolicyTest {
     }
 
     @Test
-    fun albumTracksOutOfOrderStillCrossfade() {
+    fun albumTracksOutOfOrderOrSkippedStillCrossfade() {
         assertNotNull(plan(current = track(albumId = 7L, number = 4), next = track(albumId = 7L, number = 2)))
+        assertNotNull(plan(current = track(albumId = 7L, number = 3), next = track(albumId = 7L, number = 8)))
     }
 
     @Test
@@ -113,11 +114,23 @@ class CrossfadePolicyTest {
     // isGaplessAlbumTransition()
 
     @Test
-    fun nextDiscCountsAsAlbumOrder() {
+    fun nextDiscFirstTrackCountsAsAlbumOrder() {
         assertTrue(
             CrossfadePolicy.isGaplessAlbumTransition(
                 track(albumId = 1L, disc = 1, number = 12),
                 track(albumId = 1L, disc = 2, number = 1),
+            )
+        )
+        assertFalse(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 1L, disc = 1, number = 12),
+                track(albumId = 1L, disc = 2, number = 5),
+            )
+        )
+        assertFalse(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 1L, disc = 1, number = 12),
+                track(albumId = 1L, disc = 3, number = 1),
             )
         )
         assertFalse(
@@ -129,8 +142,14 @@ class CrossfadePolicyTest {
     }
 
     @Test
-    fun missingTrackNumbersOnSameAlbumCountAsGapless() {
-        assertTrue(CrossfadePolicy.isGaplessAlbumTransition(track(albumId = 1L), track(albumId = 1L)))
+    fun missingOrZeroTrackNumbersOnSameAlbumCrossfade() {
+        assertFalse(CrossfadePolicy.isGaplessAlbumTransition(track(albumId = 1L), track(albumId = 1L)))
+        assertFalse(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 1L, number = 0),
+                track(albumId = 1L, number = 1),
+            )
+        )
     }
 
     @Test
