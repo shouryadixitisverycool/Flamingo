@@ -95,6 +95,7 @@ jobs:
       - name: Ensure release is not already published
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           ERR_FILE="$RUNNER_TEMP/gh-release-view.err"
@@ -252,6 +253,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
     concurrency:
       group: release-publish-${{ needs.build.outputs.tag }}
       cancel-in-progress: false

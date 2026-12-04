@@ -68,6 +68,7 @@ jobs:
       cancel-in-progress: true
     outputs:
       apk_name: ${{ steps.assets.outputs.apk_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
       build_date: ${{ steps.meta.outputs.build_date }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
@@ -101,6 +102,7 @@ jobs:
           LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
 
           {
+            echo "<!-- nightly-version-code: ${VERSION_CODE} -->"
             echo "Automated nightly build from \`master\` (\`${SHORT_SHA}\`)."
             echo ""
             echo "- Version: \`${FULL_VERSION}\` (code \`${VERSION_CODE}\`)"
@@ -252,24 +254,68 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
     concurrency:
       group: nightly-publish
       cancel-in-progress: false
     steps:
+      - name: Check published nightly version
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          ERR_FILE="$RUNNER_TEMP/gh-nightly-view.err"
+          set +e
+          RELEASE_JSON=$(gh release view nightly --json body,assets 2>"$ERR_FILE")
+          RC=$?
+          set -e
+
+          if [[ "$RC" -eq 0 ]]; then
+            BODY=$(printf '%s' "$RELEASE_JSON" | jq -r '.body // ""')
+            PUBLISHED_CODE=$(printf '%s\n' "$BODY" | sed -nE \
+              -e 's/.*<!-- nightly-version-code: ([0-9]+) -->.*/\1/p' \
+              -e 's/.*\(code `([0-9]+)`\).*/\1/p' \
+              | head -n1)
+
+            if [[ -n "$PUBLISHED_CODE" && "$VERSION_CODE" -le "$PUBLISHED_CODE" ]]; then
+              echo "::notice::Skipping stale nightly publish (incoming versionCode=${VERSION_CODE} <= published versionCode=${PUBLISHED_CODE})."
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name' > "$RUNNER_TEMP/existing-nightly-assets.txt"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          elif grep -qi "release not found" "$ERR_FILE"; then
+            : > "$RUNNER_TEMP/existing-nightly-assets.txt"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            cat "$ERR_FILE" >&2
+            echo "::error::Failed to query nightly GitHub Release state."
+            exit 1
+          fi
+
       - name: Download staged nightly bundle
+        if: steps.state.outputs.should_publish == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.build.outputs.artifact_name }}
           path: ${{ runner.temp }}/nightly-bundle
 
       - name: Attest build provenance
+        if: steps.state.outputs.should_publish == 'true'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ runner.temp }}/nightly-bundle/assets/${{ needs.build.outputs.apk_name }}
 
       - name: Update nightly tag and pre-release
+        if: steps.state.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          EXISTS: ${{ steps.state.outputs.exists }}
           ASSETS_DIR: ${{ runner.temp }}/nightly-bundle/assets
           NOTES_FILE: ${{ runner.temp }}/nightly-bundle/notes/nightly-notes.md
           COMMIT_SHA: ${{ needs.build.outputs.commit_sha }}
@@ -287,13 +333,7 @@ jobs:
           fi
 
           TITLE="Flamingo Nightly (${BUILD_DATE} · ${SHORT_SHA})"
-          ERR_FILE="$RUNNER_TEMP/gh-nightly-view.err"
-          set +e
-          EXISTING_ASSETS=$(gh release view nightly --json assets --jq '.assets[].name' 2>"$ERR_FILE")
-          RC=$?
-          set -e
-
-          if [[ "$RC" -eq 0 ]]; then
+          if [[ "$EXISTS" == "true" ]]; then
             # Upload new assets before pruning stale ones so the release is never empty.
             gh release upload nightly "$ASSETS_DIR"/* --clobber
             gh release edit nightly \
@@ -306,16 +346,12 @@ jobs:
               if [[ -n "$asset" && ! -e "$ASSETS_DIR/$asset" ]]; then
                 gh release delete-asset nightly "$asset" --yes
               fi
-            done <<< "$EXISTING_ASSETS"
-          elif grep -qi "release not found" "$ERR_FILE"; then
+            done < "$RUNNER_TEMP/existing-nightly-assets.txt"
+          else
             gh release create nightly "$ASSETS_DIR"/* \
               --verify-tag \
               --title "$TITLE" \
               --notes-file "$NOTES_FILE" \
               --prerelease \
               --latest=false
-          else
-            cat "$ERR_FILE" >&2
-            echo "::error::Failed to query nightly GitHub Release state."
-            exit 1
           fi
