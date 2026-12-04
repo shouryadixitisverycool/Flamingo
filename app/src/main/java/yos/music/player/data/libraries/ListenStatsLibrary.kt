@@ -96,12 +96,12 @@ object ListenStatsLibrary
         for (song in MusicLibrary.songs)
         {
             song.uri?.toString()?.let { songByUri[it] = song }
-            firstSongByAlbum.putIfAbsent(song.album ?: defaultAlbum, song)
+            firstSongByAlbum.getOrPut(song.album ?: defaultAlbum) { song }
 
             val artistNames = song.artistsList ?: defaultArtists
             for (artistName in artistNames)
             {
-                firstSongByArtist.putIfAbsent(artistName, song)
+                firstSongByArtist.getOrPut(artistName) { song }
             }
         }
 
