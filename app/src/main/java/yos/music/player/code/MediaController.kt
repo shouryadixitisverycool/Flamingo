@@ -73,9 +73,8 @@ import yos.music.player.code.MediaController.onServiceRunning
 import yos.music.player.code.utils.lrc.YosLrcFactory
 import yos.music.player.code.utils.lrc.YosParsedLyricData
 import yos.music.player.code.utils.lrc.YosTtmlFactory
-import yos.music.player.code.utils.player.FadeExo
-import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
+import yos.music.player.code.utils.player.PlaybackFadeEngine
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.MusicLibrary.toMediaItem
 import yos.music.player.data.libraries.MusicLibrary.toYosMediaItem
@@ -1293,6 +1292,23 @@ class YosPlaybackService : MediaSessionService() {
 
     private var listenHistoryTracker: ListenHistoryTracker? = null
     private var listenStatsTracker: ListenStatsTracker? = null
+    private var fadeEngine: PlaybackFadeEngine? = null
+
+    @OptIn(UnstableApi::class)
+    private fun buildRenderersFactory() = YosRenderFactory(this)
+        .setEnableAudioFloatOutput(
+            SettingsLibrary.AudioFloatOutput
+        )
+        .setEnableDecoderFallback(true)
+        .setEnableAudioTrackPlaybackParams(
+            SettingsLibrary.HardwareAudioTrackPlayBackParams
+        )
+        .setExtensionRendererMode(
+            when (SettingsLibrary.Codec) {
+                "System" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            }
+        )
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -1301,23 +1317,7 @@ class YosPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        val player = ExoPlayer.Builder(
-            this,
-            YosRenderFactory(this)
-                .setEnableAudioFloatOutput(
-                    SettingsLibrary.AudioFloatOutput
-                )
-                .setEnableDecoderFallback(true)
-                .setEnableAudioTrackPlaybackParams(
-                    SettingsLibrary.HardwareAudioTrackPlayBackParams
-                )
-                .setExtensionRendererMode(
-                    when (SettingsLibrary.Codec) {
-                        "System" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                        else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                    }
-                )
-        )
+        val player = ExoPlayer.Builder(this, buildRenderersFactory())
             .setAudioAttributes(
                 audioAttributes,
                 SettingsLibrary.AudioAttributes
@@ -1325,24 +1325,135 @@ class YosPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        // Plays the end of the outgoing track during a crossfade. The main player
+        // holds audio focus and handles noisy audio; the engine stops this one
+        // whenever the main player pauses.
+        val engine = PlaybackFadeEngine(player) {
+            ExoPlayer.Builder(this, buildRenderersFactory())
+                .setAudioAttributes(audioAttributes, false)
+                .setHandleAudioBecomingNoisy(false)
+                .build()
+        }
+        fadeEngine = engine
+
         val forwardingPlayer = object : ForwardingPlayer(player) {
-            override fun play() {
-                player.fadePlay()
+            override fun play() = engine.play()
+
+            override fun pause() = engine.pause()
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) engine.play() else engine.pause()
             }
 
-            override fun pause() {
-                player.fadePause()
+            override fun isPlaying(): Boolean = engine.isPlayingForSession
+
+            // The engine drives the player's volume for fades. Controllers see
+            // and set only their own volume.
+            override fun getVolume(): Float = engine.userVolume
+
+            override fun setVolume(volume: Float) {
+                engine.userVolume = volume
             }
 
-            override fun isPlaying(): Boolean {
-                return FadeExo.targetStatus != 0
+            override fun seekTo(positionMs: Long) =
+                engine.transition { player.seekTo(positionMs) }
+
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
+                engine.transition { player.seekTo(mediaItemIndex, positionMs) }
+
+            override fun seekToDefaultPosition() =
+                engine.transition { player.seekToDefaultPosition() }
+
+            override fun seekToDefaultPosition(mediaItemIndex: Int) =
+                engine.transition { player.seekToDefaultPosition(mediaItemIndex) }
+
+            override fun seekBack() = engine.transition { player.seekBack() }
+
+            override fun seekForward() = engine.transition { player.seekForward() }
+
+            override fun seekToPrevious() = engine.transition { player.seekToPrevious() }
+
+            override fun seekToPreviousMediaItem() =
+                engine.transition { player.seekToPreviousMediaItem() }
+
+            override fun seekToNext() = engine.transition { player.seekToNext() }
+
+            override fun seekToNextMediaItem() =
+                engine.transition { player.seekToNextMediaItem() }
+
+            // A skip or seek waits for the volume dip. Commands that change the
+            // queue, its order or the playback state run the waiting skips first,
+            // so they apply in the order the controller sent them.
+            private inline fun afterPendingTransitions(block: () -> Unit) {
+                engine.runPendingTransitions()
+                block()
             }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>) =
+                afterPendingTransitions { super.setMediaItems(mediaItems) }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) =
+                afterPendingTransitions { super.setMediaItems(mediaItems, resetPosition) }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
+                afterPendingTransitions { super.setMediaItems(mediaItems, startIndex, startPositionMs) }
+
+            override fun setMediaItem(mediaItem: MediaItem) =
+                afterPendingTransitions { super.setMediaItem(mediaItem) }
+
+            override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) =
+                afterPendingTransitions { super.setMediaItem(mediaItem, startPositionMs) }
+
+            override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) =
+                afterPendingTransitions { super.setMediaItem(mediaItem, resetPosition) }
+
+            override fun addMediaItem(mediaItem: MediaItem) =
+                afterPendingTransitions { super.addMediaItem(mediaItem) }
+
+            override fun addMediaItem(index: Int, mediaItem: MediaItem) =
+                afterPendingTransitions { super.addMediaItem(index, mediaItem) }
+
+            override fun addMediaItems(mediaItems: List<MediaItem>) =
+                afterPendingTransitions { super.addMediaItems(mediaItems) }
+
+            override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) =
+                afterPendingTransitions { super.addMediaItems(index, mediaItems) }
+
+            override fun moveMediaItem(currentIndex: Int, newIndex: Int) =
+                afterPendingTransitions { super.moveMediaItem(currentIndex, newIndex) }
+
+            override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) =
+                afterPendingTransitions { super.moveMediaItems(fromIndex, toIndex, newIndex) }
+
+            override fun replaceMediaItem(index: Int, mediaItem: MediaItem) =
+                afterPendingTransitions { super.replaceMediaItem(index, mediaItem) }
+
+            override fun replaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: List<MediaItem>) =
+                afterPendingTransitions { super.replaceMediaItems(fromIndex, toIndex, mediaItems) }
+
+            override fun removeMediaItem(index: Int) =
+                afterPendingTransitions { super.removeMediaItem(index) }
+
+            override fun removeMediaItems(fromIndex: Int, toIndex: Int) =
+                afterPendingTransitions { super.removeMediaItems(fromIndex, toIndex) }
+
+            override fun clearMediaItems() = afterPendingTransitions { super.clearMediaItems() }
+
+            override fun setRepeatMode(repeatMode: Int) =
+                afterPendingTransitions { super.setRepeatMode(repeatMode) }
+
+            override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) =
+                afterPendingTransitions { super.setShuffleModeEnabled(shuffleModeEnabled) }
+
+            override fun prepare() = afterPendingTransitions { super.prepare() }
+
+            override fun stop() = afterPendingTransitions { super.stop() }
 
             private val filteredListeners = HashMap<Player.Listener, Player.Listener>()
 
             override fun addListener(listener: Player.Listener) {
                 if (listener in filteredListeners) return
-                val filtered = UpcomingSourceUpdateFilter(player, listener)
+                val filtered = UpcomingSourceUpdateFilter(player, listener, dropVolumeChanges = true)
                 filteredListeners[listener] = filtered
                 super.addListener(filtered)
             }
@@ -1626,6 +1737,8 @@ class YosPlaybackService : MediaSessionService() {
         // Queue, history and stats writes were synchronous before they moved to the
         // background writer; finish the queued ones before the process can go away.
         yos.music.player.code.MediaController.flushPersist()
+        fadeEngine?.release()
+        fadeEngine = null
         mediaSession?.run {
             player.release()
             release()

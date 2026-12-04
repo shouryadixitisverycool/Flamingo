@@ -37,6 +37,10 @@ import androidx.media3.common.util.UnstableApi
  * When an update is dropped, the matching onEvents call has EVENT_TIMELINE_CHANGED removed,
  * so the listener never sees a timeline change it didn't receive.
  *
+ * With [dropVolumeChanges], volume changes are dropped too, along with EVENT_VOLUME_CHANGED.
+ * The playback service sets the player's volume many times a second during fades; the
+ * session would otherwise send each step to every controller.
+ *
  * Every other callback is forwarded unchanged. They're listed explicitly because Kotlin's
  * `by` delegation doesn't forward Java default methods, and Player.Listener is all defaults.
  */
@@ -45,6 +49,7 @@ import androidx.media3.common.util.UnstableApi
 internal class UpcomingSourceUpdateFilter(
     private val player: Player,
     private val delegate: Player.Listener,
+    private val dropVolumeChanges: Boolean = false,
 ) : Player.Listener {
     private var lastForwarded: Timeline = Timeline.EMPTY
     // Per ExoPlayer event batch; onEvents ends a batch and resets both.
@@ -79,20 +84,22 @@ internal class UpcomingSourceUpdateFilter(
     // ExoPlayer calls onEvents after the individual callbacks of the same batch. The timeline
     // event is stripped only when the batch dropped a change and forwarded none.
     override fun onEvents(player: Player, events: Player.Events) {
-        val stripTimeline = droppedTimelineChange && !forwardedTimelineChange
+        val stripTimeline = droppedTimelineChange && !forwardedTimelineChange &&
+            events.contains(Player.EVENT_TIMELINE_CHANGED)
+        val stripVolume = dropVolumeChanges && events.contains(Player.EVENT_VOLUME_CHANGED)
         droppedTimelineChange = false
         forwardedTimelineChange = false
-        if (stripTimeline) {
-            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
-                val flags = FlagSet.Builder()
-                for (i in 0 until events.size()) {
-                    val event = events.get(i)
-                    if (event != Player.EVENT_TIMELINE_CHANGED) flags.add(event)
-                }
-                val remaining = flags.build()
-                if (remaining.size() > 0) delegate.onEvents(player, Player.Events(remaining))
-                return
+        if (stripTimeline || stripVolume) {
+            val flags = FlagSet.Builder()
+            for (i in 0 until events.size()) {
+                val event = events.get(i)
+                if (stripTimeline && event == Player.EVENT_TIMELINE_CHANGED) continue
+                if (stripVolume && event == Player.EVENT_VOLUME_CHANGED) continue
+                flags.add(event)
             }
+            val remaining = flags.build()
+            if (remaining.size() > 0) delegate.onEvents(player, Player.Events(remaining))
+            return
         }
         delegate.onEvents(player, events)
     }
@@ -139,7 +146,9 @@ internal class UpcomingSourceUpdateFilter(
         delegate.onAudioSessionIdChanged(audioSessionId)
     override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) =
         delegate.onAudioAttributesChanged(audioAttributes)
-    override fun onVolumeChanged(volume: Float) = delegate.onVolumeChanged(volume)
+    override fun onVolumeChanged(volume: Float) {
+        if (!dropVolumeChanges) delegate.onVolumeChanged(volume)
+    }
     override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) =
         delegate.onSkipSilenceEnabledChanged(skipSilenceEnabled)
     override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = delegate.onDeviceInfoChanged(deviceInfo)
