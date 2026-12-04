@@ -1,6 +1,5 @@
 package yos.music.player.code
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -110,6 +109,7 @@ class SystemMediaControlResolver(private val context: Context) {
             .putExtra(EXTRA_SYSTEMUI_PACKAGE_NAME, context.packageName)
         val receivers = context.packageManager.queryBroadcastReceivers(intent, 0)
         if (receivers.none { it.isSystemComponent() }) return false
+        // sendBroadcast is async; dispatching to a resolved system receiver counts as success.
         return runCatching { context.sendBroadcast(intent) }.isSuccess
     }
 
@@ -122,9 +122,7 @@ class SystemMediaControlResolver(private val context: Context) {
     private fun startActivitySafely(intent: Intent): Boolean = try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
+    } catch (_: Exception) {
         false
     }
 

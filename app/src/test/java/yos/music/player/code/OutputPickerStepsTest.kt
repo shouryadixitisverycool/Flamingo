@@ -56,6 +56,10 @@ class OutputPickerStepsTest
             listOf(XiaomiMiPlay, SystemUiOutputDialog, BluetoothSettings),
             outputPickerSteps(sdkInt = 33, manufacturer = "Xiaomi"),
         )
+        assertEquals(
+            listOf(XiaomiMiPlay, SystemUiOutputDialog, BluetoothSettings),
+            outputPickerSteps(sdkInt = 33, manufacturer = "XIAOMI"),
+        )
     }
 
     @Test
