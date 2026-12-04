@@ -56,6 +56,7 @@ internal object YourMix
         keyOf: (YosMediaItem) -> String?,
         artistsOf: (YosMediaItem) -> List<String>,
         size: Int = DEFAULT_SIZE,
+        onScreenRecent: List<YosMediaItem> = recentlyPlayed.take(RECENT_PENALTY_COUNT),
     ): List<YosMediaItem>
     {
         if (size <= 0) {return emptyList()}
@@ -64,14 +65,14 @@ internal object YourMix
 
         val playWeights = decayedPlayWeights(playEvents, nowMs)
         val favouriteKeys = favourites.mapNotNullTo(HashSet()) { keyOf(it) }
-        val recentKeys = recentlyPlayed.mapNotNull { keyOf(it) }.distinct()
-        val recentKeySet = recentKeys.toHashSet()
-        val onScreenRecentKeys = recentKeys.take(RECENT_PENALTY_COUNT).toHashSet()
+        val recentKeySet = recentlyPlayed.mapNotNullTo(HashSet()) { keyOf(it) }
+        val onScreenRecentKeys = onScreenRecent.mapNotNullTo(HashSet()) { keyOf(it) }
         val artistAffinity = artistAffinity(songs, playWeights, favouriteKeys, followedArtists, keyOf, artistsOf)
         val maxPlayWeight = songs.maxOfOrNull { playWeights[keyOf(it)!!] ?: 0.0 } ?: 0.0
         val newestAddMs = songs.mapNotNull { it.addDate }.maxOrNull()
 
         val familiar = ArrayList<Candidate>()
+        val onScreenFamiliar = ArrayList<Candidate>()
         val discovery = ArrayList<Candidate>()
         for (song in songs)
         {
@@ -88,9 +89,9 @@ internal object YourMix
                 if (maxPlayWeight > 0.0) {weight += ln(1.0 + playWeight) / ln(1.0 + maxPlayWeight)}
                 if (isFavourite) {weight += 0.6}
                 weight += 0.4 * affinity
-                // Still eligible, but rarely: Recently Played already shows it below.
-                if (key in onScreenRecentKeys) {weight *= 0.15}
-                familiar += Candidate(song, primaryArtist, weight)
+                val candidate = Candidate(song, primaryArtist, weight)
+                // Songs already visible in Recently Played below only fill in if other pools run short.
+                if (key in onScreenRecentKeys) {onScreenFamiliar += candidate} else {familiar += candidate}
             }
             else
             {
@@ -102,29 +103,41 @@ internal object YourMix
         val familiarTarget = ceil(size * FAMILIAR_SHARE).toInt()
         val familiarOrder = weightedOrder(familiar, random)
         val discoveryOrder = weightedOrder(discovery, random)
+        val onScreenOrder = weightedOrder(onScreenFamiliar, random)
         val artistCounts = HashMap<String, Int>()
 
         val pickedFamiliar = takeWithArtistCap(familiarOrder, familiarTarget, artistCounts)
         val pickedDiscovery = takeWithArtistCap(discoveryOrder, size - pickedFamiliar.size, artistCounts)
-        // One pool ran short: let the other fill in.
-        val remaining = size - pickedFamiliar.size - pickedDiscovery.size
-        val topUpFamiliar = if (remaining > 0)
+        // One pool ran short: let off-screen familiar, then on-screen recent songs fill in.
+        val remainingAfterDiscovery = size - pickedFamiliar.size - pickedDiscovery.size
+        val topUpFamiliar = if (remainingAfterDiscovery > 0)
         {
             val pickedFamiliarSet = pickedFamiliar.toHashSet()
-            takeWithArtistCap(familiarOrder.filterNot { it in pickedFamiliarSet }, remaining, artistCounts)
+            takeWithArtistCap(familiarOrder.filterNot { it in pickedFamiliarSet }, remainingAfterDiscovery, artistCounts)
         }
         else
         {
             emptyList()
         }
         val familiarPart = pickedFamiliar + topUpFamiliar
-        var mix = interleave(familiarPart, pickedDiscovery)
+        val remainingAfterFamiliar = size - familiarPart.size - pickedDiscovery.size
+        val topUpOnScreen = if (remainingAfterFamiliar > 0)
+        {
+            takeWithArtistCap(onScreenOrder, remainingAfterFamiliar, artistCounts)
+        }
+        else
+        {
+            emptyList()
+        }
+        var mix = interleave(familiarPart, pickedDiscovery) + topUpOnScreen
 
         if (mix.size < size)
         {
             // The artist cap left gaps. A small library with few artists beats a short mix.
             val picked = mix.toHashSet()
-            mix = mix + (familiarOrder + discoveryOrder).filterNot { it in picked }.take(size - mix.size)
+            mix = mix + (familiarOrder + discoveryOrder + onScreenOrder)
+                .filterNot { it in picked }
+                .take(size - mix.size)
         }
         return mix.map { it.song }
     }
@@ -169,7 +182,7 @@ internal object YourMix
             for (artist in artists) {raw[artist] = (raw[artist] ?: 0.0) + signal / artists.size}
         }
         val top = max(raw.values.maxOrNull() ?: 0.0, 1.0)
-        for (artist in followedArtists)
+        for (artist in followedArtists.distinct())
         {
             if (isKnownArtist(artist)) {raw[artist] = (raw[artist] ?: 0.0) + top}
         }

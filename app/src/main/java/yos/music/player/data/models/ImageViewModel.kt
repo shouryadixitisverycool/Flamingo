@@ -8,6 +8,7 @@ import yos.music.player.data.libraries.YosMediaItem
 data class YourMixState(
     val songs: List<YosMediaItem> = emptyList(),
     val builtWithLoadedHistory: Boolean = false,
+    val builtWithHistoryEnabled: Boolean = false,
     val builtUsingStats: Boolean = false,
     val builtUsingRecent: Boolean = false,
     val playedFromMix: Boolean = false,

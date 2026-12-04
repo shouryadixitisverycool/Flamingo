@@ -132,16 +132,19 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
     val statsEmpty = ListenStatsManager.statsEvents.value.isEmpty()
     val recentEmpty = ListenHistoryManager.recentlyPlayedSongs.value.isEmpty()
 
-    val historyInvalidated =
-        ((mixState.builtUsingStats || mixState.builtUsingRecent) && !historyEnabled) ||
+    val hasCachedMix = visibleMix.isNotEmpty()
+    val historyInvalidated = hasCachedMix && (
+        mixState.builtWithHistoryEnabled != historyEnabled ||
             (mixState.builtUsingStats && statsEmpty) ||
             (mixState.builtUsingRecent && recentEmpty)
-    val lateHistoryLoad = !mixState.builtWithLoadedHistory && historyLoaded && !mixState.playedFromMix
-    val needsBuild = visibleMix.isEmpty() || historyInvalidated || lateHistoryLoad
+        )
+    val lateHistoryLoad = hasCachedMix && !mixState.builtWithLoadedHistory && historyLoaded && !mixState.playedFromMix
+    val needsBuild = !hasCachedMix || historyInvalidated || lateHistoryLoad
 
     YosWrapper {
-        LaunchedEffect(needsBuild, historyEnabled, statsEmpty, recentEmpty) {
+        LaunchedEffect(needsBuild, historyEnabled, historyInvalidated) {
             if (!needsBuild) return@LaunchedEffect
+            val isLateLoadOnly = hasCachedMix && !historyInvalidated
             // Building before saved history loads would hand a returning user the new-user mix.
             if (SettingsLibrary.ListenHistory &&
                 (!ListenStatsManager.isLoaded.value || !ListenHistoryManager.isLoaded.value)
@@ -161,6 +164,16 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
                 (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
             val playEvents = if (enabledNow) ListenStatsManager.statsEvents.value else emptyList()
             val recentlyPlayed = if (enabledNow) ListenHistoryManager.recentlyPlayedSongs.value else emptyList()
+            val onScreenRecent = if (enabledNow) {
+                buildRecentlyPlayedDisplayItems(recentlyPlayed).flatMap { item ->
+                    when (item) {
+                        is RecentlyPlayedDisplayItem.Song -> listOf(item.song)
+                        is RecentlyPlayedDisplayItem.AlbumGroup -> item.songs
+                    }
+                }
+            } else {
+                emptyList()
+            }
             val favourites = FavPlayListLibrary.favPlayList.toList()
             val followedArtists = SettingsLibrary.FollowedArtists.toList()
             val nowMs = System.currentTimeMillis()
@@ -178,11 +191,17 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
                     random = Random(localDay),
                     keyOf = { it.uri?.toString() },
                     artistsOf = { it.artistsList ?: defaultArtists },
+                    onScreenRecent = onScreenRecent,
                 )
+            }
+            val latest = imageViewModel.yourMixState.value
+            if (isLateLoadOnly && latest.playedFromMix && latest.songs.isNotEmpty()) {
+                return@LaunchedEffect
             }
             imageViewModel.yourMixState.value = YourMixState(
                 songs = built,
                 builtWithLoadedHistory = loadedAfterWait,
+                builtWithHistoryEnabled = enabledNow,
                 builtUsingStats = enabledNow && playEvents.isNotEmpty(),
                 builtUsingRecent = enabledNow && recentlyPlayed.isNotEmpty(),
                 playedFromMix = false,

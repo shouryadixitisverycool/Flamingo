@@ -196,11 +196,11 @@ class YourMixTest {
             songs = listOf(song(1, "a"), song(2, "b")),
             playWeights = mapOf("1" to 3.0),
             favouriteKeys = emptySet(),
-            followedArtists = listOf("b"),
+            followedArtists = listOf("b", "b"),
             keyOf = keyOf,
             artistsOf = artistsOf,
         )
-        // Following counts as much as the top artist's plays, so "b" ties "a".
+        // Following counts as much as the top artist's plays (even if duplicated), so "b" ties "a".
         assertEquals(1.0, affinity.getValue("b"), 1e-9)
         assertEquals(1.0, affinity.getValue("a"), 1e-9)
     }
@@ -237,17 +237,48 @@ class YourMixTest {
     }
 
     @Test
-    fun onScreenRecentlyPlayedSongsRarelyLead() {
+    fun onScreenRecentlyPlayedSongsYieldToOffScreenAndDiscovery() {
         val library = List(100) { song(it) }
-        val onScreenRecent = library.take(YourMix.RECENT_PENALTY_COUNT)
-        val olderPlayed = library.subList(YourMix.RECENT_PENALTY_COUNT, YourMix.RECENT_PENALTY_COUNT + 10)
-        val events = (onScreenRecent + olderPlayed).map { play(it) }
-        var leads = 0
-        repeat(200) { seed ->
-            if (build(library, events, recent = onScreenRecent, seed = seed).first() in onScreenRecent) leads++
+        val onScreenRecent = library.take(8)
+        val events = onScreenRecent.map { play(it) }
+        repeat(20) { seed ->
+            val mix = build(library, events, recent = onScreenRecent, seed = seed)
+            assertEquals(YourMix.DEFAULT_SIZE, mix.size)
+            assertEquals(0, mix.count { it in onScreenRecent })
         }
-        // Without the penalty, 10 of 20 equally played songs would lead about 100 times.
-        assertTrue("on-screen recent leads: $leads of 200", leads < 50)
+    }
+
+    @Test
+    fun onScreenRecentlyPlayedSongsStillFillSmallLibraries() {
+        val library = List(12) { song(it) }
+        val onScreenRecent = library.take(8)
+        val events = onScreenRecent.map { play(it) }
+        val mix = build(library, events, recent = onScreenRecent)
+        assertEquals(YourMix.DEFAULT_SIZE, mix.size)
+        // All 4 unplayed songs go first, then 6 of the 8 on-screen recent songs fill the rest.
+        assertEquals(4, mix.count { it !in onScreenRecent })
+        assertEquals(6, mix.count { it in onScreenRecent })
+    }
+
+    @Test
+    fun customOnScreenRecentListOverridesRawTenLimit() {
+        val library = List(40) { song(it) }
+        val recent = library.take(15)
+        val events = recent.map { play(it) }
+        val mix = YourMix.build(
+            library = library,
+            playEvents = events,
+            recentlyPlayed = recent,
+            favourites = emptyList(),
+            followedArtists = emptyList(),
+            nowMs = now,
+            random = Random(1),
+            keyOf = keyOf,
+            artistsOf = artistsOf,
+            onScreenRecent = recent,
+        )
+        assertEquals(YourMix.DEFAULT_SIZE, mix.size)
+        assertEquals(0, mix.count { it in recent })
     }
 
     @Test
