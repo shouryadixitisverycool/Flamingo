@@ -120,6 +120,8 @@ object CrossfadePolicy {
     fun nextCheckDelayMs(plan: CrossfadePlan?, positionMs: Long, nearMs: Long, farMs: Long): Long {
         if (plan == null) return farMs
         if (positionMs > plan.startPositionMs + START_TOLERANCE_MS) return farMs
+        val untilStart = plan.startPositionMs - positionMs
+        if (untilStart in 1 until nearMs) return untilStart
         val untilPrepare = plan.preparePositionMs - positionMs
         return if (untilPrepare <= farMs) nearMs else farMs
     }
@@ -140,7 +142,9 @@ object CrossfadePolicy {
     }
 
     private fun sameAlbum(a: CrossfadeTrack, b: CrossfadeTrack): Boolean {
-        if (a.albumId != null && b.albumId != null) return a.albumId == b.albumId
+        val idA = a.albumId?.takeIf { it > 0L }
+        val idB = b.albumId?.takeIf { it > 0L }
+        if (idA != null && idB != null) return idA == idB
         val albumA = a.album.normalized() ?: return false
         val albumB = b.album.normalized() ?: return false
         if (albumA != albumB) return false

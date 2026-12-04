@@ -1,0 +1,646 @@
+package yos.music.player.code.utils.player
+
+import androidx.media3.common.Player
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import yos.music.player.code.SleepTimerOption
+
+class PlaybackFadeEngineTest {
+    private val eps = 1e-4f
+
+    private class FakeClock(var nowMs: Long = 10_000L) {
+        fun advance(deltaMs: Long) {
+            nowMs += deltaMs
+        }
+    }
+
+    private class FakeScheduler(private val clock: FakeClock) : FadeTickScheduler {
+        data class Entry(val runnable: Runnable, val runAtMs: Long, val immediate: Boolean)
+
+        val entries = ArrayList<Entry>()
+
+        override fun postImmediate(runnable: Runnable) {
+            entries.add(Entry(runnable, clock.nowMs, immediate = true))
+        }
+
+        override fun postDelayed(runnable: Runnable, delayMs: Long) {
+            entries.add(Entry(runnable, clock.nowMs + delayMs, immediate = false))
+        }
+
+        override fun remove(runnable: Runnable) {
+            entries.removeAll { it.runnable === runnable }
+        }
+
+        fun runDue() {
+            while (true) {
+                val idx = entries.indexOfFirst { it.runAtMs <= clock.nowMs }
+                if (idx < 0) return
+                val entry = entries.removeAt(idx)
+                entry.runnable.run()
+            }
+        }
+
+        fun advanceAndRun(deltaMs: Long) {
+            val target = clock.nowMs + deltaMs
+            while (true) {
+                val next = entries.minByOrNull { it.runAtMs }
+                if (next == null || next.runAtMs > target) break
+                clock.nowMs = next.runAtMs.coerceAtLeast(clock.nowMs)
+                entries.remove(next)
+                next.runnable.run()
+            }
+            clock.nowMs = target
+        }
+
+        val nextDelayMs: Long?
+            get() = entries.minOfOrNull { (it.runAtMs - clock.nowMs).coerceAtLeast(0L) }
+    }
+
+    private class FakeSettings(
+        override var fadePlay: Boolean = true,
+        override var crossfadeDurationMs: Long = 6_000L,
+        override var crossfadeKeepAlbumsGapless: Boolean = true,
+        override var sleepTimerOption: SleepTimerOption? = null,
+    ) : FadeSettings
+
+    private class FakeFocusControl(var grantOnRequest: Boolean = true) : AudioFocusControl {
+        private var listener: ((AudioFocusEvent) -> Unit)? = null
+        var requests = 0
+        var abandons = 0
+        var held = false
+
+        override fun setListener(listener: ((AudioFocusEvent) -> Unit)?) {
+            this.listener = listener
+        }
+
+        override fun requestFocus(): Boolean {
+            requests++
+            if (grantOnRequest) held = true
+            return grantOnRequest
+        }
+
+        override fun abandonFocus() {
+            abandons++
+            held = false
+        }
+
+        override fun release() {
+            listener = null
+            if (held) abandonFocus()
+        }
+
+        fun dispatch(event: AudioFocusEvent) {
+            listener?.invoke(event)
+        }
+    }
+
+    private data class FakeTrack(
+        val id: String,
+        val track: CrossfadeTrack,
+    )
+
+    private class FakeMainPlayer(
+        val queue: MutableList<FakeTrack> = mutableListOf(
+            FakeTrack("t1", CrossfadeTrack(durationMs = 100_000L, albumId = 1L, album = "A", trackNumber = 1)),
+            FakeTrack("t2", CrossfadeTrack(durationMs = 100_000L, albumId = 2L, album = "B", trackNumber = 1)),
+            FakeTrack("t3", CrossfadeTrack(durationMs = 100_000L, albumId = 3L, album = "C", trackNumber = 1)),
+        ),
+    ) : FadeMainPlayer {
+        private val listeners = ArrayList<FadeMainPlayerListener>()
+
+        override var playWhenReady: Boolean = true
+        override var isPlaying: Boolean = true
+        override var playbackState: Int = Player.STATE_READY
+        override var repeatMode: Int = Player.REPEAT_MODE_OFF
+        override var currentPosition: Long = 20_000L
+        override var currentMediaItemIndex: Int = 0
+        override var volume: Float = 1f
+
+        var playCalls = 0
+        var pauseCalls = 0
+        var seekNextCalls = 0
+
+        override fun currentMediaId(): String? = queue.getOrNull(currentMediaItemIndex)?.id
+        override fun currentTrack(): CrossfadeTrack? = queue.getOrNull(currentMediaItemIndex)?.track
+        override fun currentTailSource(): Any? = queue.getOrNull(currentMediaItemIndex)
+
+        private fun nextIndexFrom(index: Int): Int? {
+            if (queue.isEmpty()) return null
+            return when (repeatMode) {
+                Player.REPEAT_MODE_ONE -> index
+                Player.REPEAT_MODE_ALL -> (index + 1) % queue.size
+                else -> if (index + 1 < queue.size) index + 1 else null
+            }
+        }
+
+        override fun nextTrack(): CrossfadeTrack? = nextIndexFrom(currentMediaItemIndex)?.let { queue[it].track }
+
+        override fun nextHasSuccessor(): Boolean {
+            val nextIdx = nextIndexFrom(currentMediaItemIndex) ?: return false
+            return nextIndexFrom(nextIdx) != null
+        }
+
+        override fun play() {
+            playCalls++
+            if (!playWhenReady) {
+                playWhenReady = true
+                isPlaying = playbackState == Player.STATE_READY
+                listeners.toList().forEach {
+                    it.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                }
+                if (isPlaying) listeners.toList().forEach { it.onIsPlayingChanged(true) }
+            }
+        }
+
+        override fun pause() {
+            pauseCalls++
+            if (playWhenReady) {
+                playWhenReady = false
+                val wasPlaying = isPlaying
+                isPlaying = false
+                listeners.toList().forEach {
+                    it.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                }
+                if (wasPlaying) listeners.toList().forEach { it.onIsPlayingChanged(false) }
+            }
+        }
+
+        override fun seekToNextMediaItem() {
+            seekNextCalls++
+            val next = nextIndexFrom(currentMediaItemIndex) ?: return
+            currentMediaItemIndex = next
+            currentPosition = 0L
+            listeners.toList().forEach { it.onMediaItemTransition() }
+        }
+
+        fun emitIsPlaying(playing: Boolean) {
+            isPlaying = playing
+            listeners.toList().forEach { it.onIsPlayingChanged(playing) }
+        }
+
+        fun emitExternalTrackChange(newIndex: Int) {
+            currentMediaItemIndex = newIndex
+            currentPosition = 0L
+            listeners.toList().forEach { it.onMediaItemTransition() }
+        }
+
+        fun emitPlaybackState(state: Int) {
+            playbackState = state
+            if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                isPlaying = false
+            }
+            listeners.toList().forEach { it.onPlaybackStateChanged(state) }
+        }
+
+        override fun addListener(listener: FadeMainPlayerListener) {
+            listeners += listener
+        }
+
+        override fun removeListener(listener: FadeMainPlayerListener) {
+            listeners -= listener
+        }
+    }
+
+    private class FakeTailPlayer : FadeTailPlayer {
+        private val listeners = ArrayList<FadeTailPlayerListener>()
+
+        override var playbackState: Int = Player.STATE_IDLE
+        override var currentPosition: Long = 0L
+        override var isCurrentMediaItemSeekable: Boolean = true
+        override var volume: Float = 0f
+        override var playWhenReady: Boolean = false
+
+        var prepareCalls = 0
+        var seekCalls = 0
+        var lastSeekPos: Long? = null
+        var playCalls = 0
+        var stopCalls = 0
+        var releaseCalls = 0
+
+        /** Override to simulate an inaccurate VBR seek or unseekable stream. */
+        var simulatedLandingPosition: Long? = null
+
+        override fun prepare(source: Any, startPositionMs: Long) {
+            prepareCalls++
+            currentPosition = simulatedLandingPosition ?: startPositionMs
+            playbackState = Player.STATE_READY
+        }
+
+        override fun seekTo(positionMs: Long) {
+            seekCalls++
+            lastSeekPos = positionMs
+            if (isCurrentMediaItemSeekable) currentPosition = positionMs
+        }
+
+        override fun play() {
+            playCalls++
+            playWhenReady = true
+        }
+
+        override fun stopAndClear() {
+            stopCalls++
+            playWhenReady = false
+            playbackState = Player.STATE_IDLE
+        }
+
+        override fun release() {
+            releaseCalls++
+            playWhenReady = false
+            playbackState = Player.STATE_IDLE
+        }
+
+        override fun addListener(listener: FadeTailPlayerListener) {
+            listeners += listener
+        }
+
+        override fun removeListener(listener: FadeTailPlayerListener) {
+            listeners -= listener
+        }
+    }
+
+    private data class Harness(
+        val clock: FakeClock,
+        val scheduler: FakeScheduler,
+        val settings: FakeSettings,
+        val main: FakeMainPlayer,
+        val focus: FakeFocusControl,
+        val tails: MutableList<FakeTailPlayer>,
+        val sessionEvents: MutableList<Pair<Boolean, Boolean>>,
+        val engine: PlaybackFadeEngine,
+    )
+
+    private fun createHarness(
+        settings: FakeSettings = FakeSettings(),
+        main: FakeMainPlayer = FakeMainPlayer(),
+        focus: FakeFocusControl = FakeFocusControl(),
+        tailSetup: (FakeTailPlayer) -> Unit = {},
+    ): Harness {
+        val clock = FakeClock()
+        val scheduler = FakeScheduler(clock)
+        val tails = mutableListOf<FakeTailPlayer>()
+        val sessionEvents = mutableListOf<Pair<Boolean, Boolean>>()
+        lateinit var engine: PlaybackFadeEngine
+        engine = PlaybackFadeEngine(
+            player = main,
+            createTailPlayer = { FakeTailPlayer().also { tailSetup(it); tails += it } },
+            scheduler = scheduler,
+            clock = { clock.nowMs },
+            settings = settings,
+            focusControl = focus,
+            onSessionPlayStateChanged = {
+                sessionEvents += (engine.playWhenReadyForSession to engine.isPlayingForSession)
+            },
+        )
+        scheduler.runDue()
+        return Harness(clock, scheduler, settings, main, focus, tails, sessionEvents, engine)
+    }
+
+    // 1. Far-tick preemption (skip/pause/play must not wait behind 1s crossfade tick)
+
+    @Test
+    fun skipPreemptsQueuedFarCrossfadeTickAndFadesSmoothly() {
+        val h = createHarness()
+        // In the middle of a track with crossfade enabled, a 1s far tick is queued.
+        assertEquals(PlaybackFadeEngine.SCHEDULE_FAR_TICK_MS, h.scheduler.nextDelayMs)
+
+        h.clock.advance(100L)
+        var skippedAt: Long? = null
+        h.engine.transition { skippedAt = h.clock.nowMs }
+
+        // Immediate tick must preempt the remaining 900ms far tick.
+        assertEquals(0L, h.scheduler.nextDelayMs)
+        h.scheduler.runDue()
+        assertEquals(PlaybackFadeEngine.RAMP_TICK_MS, h.scheduler.nextDelayMs)
+
+        // Halfway through the 120ms dip, volume is near 0.5 and skip hasn't run yet.
+        h.scheduler.advanceAndRun(60L)
+        assertEquals(null, skippedAt)
+        assertTrue("Expected volume dipped mid-transition, got ${h.main.volume}", h.main.volume in 0.35f..0.65f)
+
+        // At the next 16ms tick after 120ms, skip runs right at the bottom of the dip, then fades back up.
+        h.scheduler.advanceAndRun(70L)
+        assertNotNull(skippedAt)
+        assertTrue("Expected skip right after 120ms dip, got $skippedAt", skippedAt!! in 10_220L..10_236L)
+        h.scheduler.advanceAndRun(270L)
+        assertEquals(1f, h.main.volume, eps)
+    }
+
+    @Test
+    fun pausePreemptsQueuedFarCrossfadeTickAndFadesOut() {
+        val h = createHarness()
+        assertEquals(PlaybackFadeEngine.SCHEDULE_FAR_TICK_MS, h.scheduler.nextDelayMs)
+
+        h.clock.advance(200L)
+        h.engine.pause()
+        assertEquals(0L, h.scheduler.nextDelayMs)
+
+        h.scheduler.advanceAndRun(100L)
+        assertEquals(0, h.main.pauseCalls)
+        assertTrue("Expected half-faded volume, got ${h.main.volume}", h.main.volume in 0.4f..0.6f)
+
+        h.scheduler.advanceAndRun(116L)
+        assertEquals(1, h.main.pauseCalls)
+        assertFalse(h.main.playWhenReady)
+    }
+
+    // 2. Session playWhenReady & isPlaying during fade-out
+
+    @Test
+    fun sessionPlayStateFlipsImmediatelyOnFadePauseAndIgnoresUnderrun() {
+        val h = createHarness()
+        h.engine.pause(durationMs = 5_000L)
+
+        assertFalse(h.engine.playWhenReadyForSession)
+        assertFalse(h.engine.isPlayingForSession)
+        assertEquals(listOf(false to false), h.sessionEvents)
+        // Underlying ExoPlayer is still playing while fading out.
+        assertTrue(h.main.playWhenReady)
+
+        // An underrun and recovery during the 5s fade must not flip session state back to true.
+        h.main.emitIsPlaying(false)
+        h.main.emitIsPlaying(true)
+        assertFalse(h.engine.isPlayingForSession)
+        assertFalse(h.engine.playWhenReadyForSession)
+
+        // Pressing play mid-fade cancels the pause and flips session state back immediately.
+        h.scheduler.advanceAndRun(1_000L)
+        h.engine.play()
+        assertTrue(h.engine.playWhenReadyForSession)
+        assertTrue(h.engine.isPlayingForSession)
+        assertEquals(0, h.main.pauseCalls)
+
+        h.scheduler.advanceAndRun(5_000L)
+        assertEquals(0, h.main.pauseCalls)
+        assertEquals(1f, h.main.volume, eps)
+    }
+
+    // 3. Missing albumId == 0L still crossfades different albums
+
+    @Test
+    fun tracksWithZeroAlbumIdAndDifferentAlbumsCrossfade() {
+        val main = FakeMainPlayer(
+            queue = mutableListOf(
+                FakeTrack("a", CrossfadeTrack(100_000L, albumId = 0L, album = "Alpha", trackNumber = 1)),
+                FakeTrack("b", CrossfadeTrack(100_000L, albumId = 0L, album = "Beta", trackNumber = 2)),
+            )
+        )
+        val h = createHarness(main = main)
+        main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails.size)
+        assertEquals(1, h.tails[0].prepareCalls)
+
+        main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, main.seekNextCalls)
+        assertEquals(1, h.tails[0].playCalls)
+    }
+
+    // 4. Unified audio focus ducking and transient loss
+
+    @Test
+    fun transientDuckScalesBothMainAndTailDuringCrossfade() {
+        val h = createHarness()
+        // Prepare and start a 6s crossfade at 94_000ms.
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+
+        // Halfway through the crossfade, equal-power gain for both is ~0.707.
+        h.scheduler.advanceAndRun(3_000L)
+        val preDuckMain = h.main.volume
+        val preDuckTail = h.tails[0].volume
+        assertTrue(preDuckMain > 0.65f)
+        assertTrue(preDuckTail > 0.65f)
+
+        // Transient may-duck scales both tracks by DUCK_VOLUME_MULTIPLIER (0.2).
+        h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(preDuckMain * PlaybackFadeEngine.DUCK_VOLUME_MULTIPLIER, h.main.volume, 0.02f)
+        assertEquals(preDuckTail * PlaybackFadeEngine.DUCK_VOLUME_MULTIPLIER, h.tails[0].volume, 0.02f)
+
+        // Focus regain restores both volumes.
+        h.focus.dispatch(AudioFocusEvent.GAIN)
+        assertEquals(preDuckMain, h.main.volume, 0.02f)
+        assertEquals(preDuckTail, h.tails[0].volume, 0.02f)
+    }
+
+    @Test
+    fun transientFocusLossPausesAndDropsTailThenResumesOnGain() {
+        val h = createHarness()
+        h.engine.play()
+        assertTrue(h.focus.held)
+
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.tails[0].playCalls)
+
+        h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT)
+        assertFalse(h.main.playWhenReady)
+        assertEquals(1, h.tails[0].stopCalls)
+        // Focus stays held during transient loss so we receive GAIN.
+        assertTrue(h.focus.held)
+
+        h.focus.dispatch(AudioFocusEvent.GAIN)
+        assertTrue(h.main.playWhenReady)
+        assertTrue(h.engine.playWhenReadyForSession)
+    }
+
+    @Test
+    fun manualPauseDuringTransientFocusLossAbandonsFocusAndDoesNotAutoResume() {
+        val h = createHarness()
+        h.engine.play()
+        h.focus.dispatch(AudioFocusEvent.LOSS_TRANSIENT)
+        assertFalse(h.main.playWhenReady)
+        assertTrue(h.focus.held)
+
+        h.engine.pause()
+        assertFalse(h.focus.held)
+
+        h.focus.dispatch(AudioFocusEvent.GAIN)
+        assertFalse(h.main.playWhenReady)
+    }
+
+    // 5. End-of-queue sleep timer skips crossfade into the last track
+
+    @Test
+    fun endOfQueueSleepTimerCrossfadesEarlierTracksButSkipsIntoLastTrack() {
+        val settings = FakeSettings(sleepTimerOption = SleepTimerOption.EndOfQueue)
+        val h = createHarness(settings = settings)
+
+        // Track 0 -> Track 1 (Track 1 still has Track 2 after it): crossfade runs.
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails.size)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.main.currentMediaItemIndex)
+        h.scheduler.advanceAndRun(6_100L) // let tail finish
+
+        // Track 1 -> Track 2 (Track 2 has no successor): skip crossfade so EndOfQueue fires on real end.
+        val prevPrepareCalls = h.tails[0].prepareCalls
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(100L)
+        assertEquals(prevPrepareCalls, h.tails[0].prepareCalls)
+        assertEquals(1, h.main.currentMediaItemIndex)
+    }
+
+    // 6. Unseekable / off-target tail skips crossfade without looping
+
+    @Test
+    fun unseekableTailSkipsCrossfadeAndDoesNotRetryLoop() {
+        val h = createHarness { tail ->
+            tail.isCurrentMediaItemSeekable = false
+            tail.simulatedLandingPosition = 0L
+        }
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails[0].prepareCalls)
+
+        // Next tick sees tail is not seekable, releases it, and marks track unseekable.
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(0, h.main.seekNextCalls)
+        assertEquals(0, h.tails[0].playCalls)
+        assertEquals(1, h.tails[0].stopCalls)
+
+        // Subsequent ticks on the same track must not re-prepare the tail.
+        h.main.currentPosition = 94_100L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails[0].prepareCalls)
+    }
+
+    @Test
+    fun inaccurateVbrTailSeekSkipsCrossfade() {
+        val h = createHarness { tail ->
+            tail.isCurrentMediaItemSeekable = true
+            // Landed 2 seconds away from requested 94_000ms.
+            tail.simulatedLandingPosition = 92_000L
+        }
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(1_000L)
+
+        assertEquals(0, h.main.seekNextCalls)
+        assertEquals(0, h.tails[0].playCalls)
+        assertEquals(1, h.tails[0].stopCalls)
+    }
+
+    // 7. Resync threshold & duration drift tolerance
+
+    @Test
+    fun tightResyncThresholdRealignsTailOnPositiveOrNegativeDrift() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(94_000L, h.tails[0].currentPosition)
+
+        // Main player woke 45ms past start (> 30ms threshold): tail resyncs.
+        h.main.currentPosition = 94_045L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.tails[0].seekCalls)
+        assertEquals(94_045L, h.tails[0].lastSeekPos)
+    }
+
+    @Test
+    fun minorDurationRefinementDoesNotReloadPreparedTail() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails[0].prepareCalls)
+
+        // Simulate ExoPlayer refining VBR duration by +100ms (within 150ms tolerance).
+        h.main.queue[0] = FakeTrack("t1", h.main.queue[0].track.copy(durationMs = 100_100L))
+        h.main.currentPosition = 93_000L
+        h.scheduler.advanceAndRun(40L)
+
+        assertEquals(1, h.tails[0].prepareCalls)
+        assertEquals(0, h.tails[0].stopCalls)
+    }
+
+    // 8. Disabling crossfade destroys the tail player
+
+    @Test
+    fun turningCrossfadeOffReleasesTailPlayer() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails.size)
+        assertEquals(0, h.tails[0].releaseCalls)
+
+        h.settings.crossfadeDurationMs = 0L
+        h.engine.onSettingsChanged()
+        assertEquals(1, h.tails[0].releaseCalls)
+    }
+
+    // 9. Lifecycle, ordering, repeat modes
+
+    @Test
+    fun pendingTransitionFlushesBeforeQueueEditAndRestoresVolume() {
+        val h = createHarness()
+        val log = mutableListOf<String>()
+        h.engine.transition { log += "seek" }
+        h.scheduler.advanceAndRun(50L)
+        assertTrue(log.isEmpty())
+
+        // Queue edit flushes pending transitions before running.
+        h.engine.runPendingTransitions()
+        log += "setMediaItems"
+        assertEquals(listOf("seek", "setMediaItems"), log)
+
+        h.scheduler.advanceAndRun(300L)
+        assertEquals(1f, h.main.volume, eps)
+    }
+
+    @Test
+    fun externalTrackChangeAndStateEndedCleanUpActiveCrossfade() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.tails[0].playCalls)
+
+        // Queue replaced mid-crossfade.
+        h.main.emitExternalTrackChange(2)
+        assertEquals(1, h.tails[0].stopCalls)
+        assertEquals(1f, h.main.volume, eps)
+
+        // Pending transition flushes on STATE_ENDED.
+        var flushed = false
+        h.engine.transition { flushed = true }
+        h.main.emitPlaybackState(Player.STATE_ENDED)
+        assertTrue(flushed)
+    }
+
+    @Test
+    fun repeatOneSkipsCrossfadeAndRepeatAllWrapsSingleTrack() {
+        val single = FakeMainPlayer(
+            queue = mutableListOf(
+                FakeTrack("only", CrossfadeTrack(100_000L, albumId = 1L, album = "Solo", trackNumber = 1)),
+            )
+        )
+        single.repeatMode = Player.REPEAT_MODE_ONE
+        val h = createHarness(main = single)
+
+        single.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertTrue(h.tails.isEmpty())
+
+        // Switch to REPEAT_MODE_ALL: same track (number 1 -> number 1) is NOT a later track, so it crossfades.
+        single.repeatMode = Player.REPEAT_MODE_ALL
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(1, h.tails.size)
+        single.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, single.seekNextCalls)
+    }
+}

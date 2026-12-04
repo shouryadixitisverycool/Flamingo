@@ -74,6 +74,7 @@ import yos.music.player.code.utils.lrc.YosLrcFactory
 import yos.music.player.code.utils.lrc.YosParsedLyricData
 import yos.music.player.code.utils.lrc.YosTtmlFactory
 import yos.music.player.code.utils.player.FadeExo.fadePlay
+import yos.music.player.code.utils.player.PlatformAudioFocusControl
 import yos.music.player.code.utils.player.PlaybackFadeEngine
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.MusicLibrary.toMediaItem
@@ -1318,22 +1319,31 @@ class YosPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val player = ExoPlayer.Builder(this, buildRenderersFactory())
-            .setAudioAttributes(
-                audioAttributes,
-                SettingsLibrary.AudioAttributes
-            )
+            .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        // Plays the end of the outgoing track during a crossfade. The main player
-        // holds audio focus and handles noisy audio; the engine stops this one
-        // whenever the main player pauses.
-        val engine = PlaybackFadeEngine(player) {
-            ExoPlayer.Builder(this, buildRenderersFactory())
-                .setAudioAttributes(audioAttributes, false)
-                .setHandleAudioBecomingNoisy(false)
-                .build()
+        // Both players leave focus management to the engine so transient ducking
+        // scales the main track and the crossfade tail together.
+        val filteredListeners = HashMap<Player.Listener, UpcomingSourceUpdateFilter>()
+        val audioFocusControl = if (SettingsLibrary.AudioAttributes) {
+            PlatformAudioFocusControl(this)
+        } else {
+            null
         }
+        val engine = PlaybackFadeEngine(
+            player = player,
+            createTailPlayer = {
+                ExoPlayer.Builder(this, buildRenderersFactory())
+                    .setAudioAttributes(audioAttributes, false)
+                    .setHandleAudioBecomingNoisy(false)
+                    .build()
+            },
+            focusControl = audioFocusControl,
+            onSessionPlayStateChanged = { reason ->
+                filteredListeners.values.toList().forEach { it.syncSessionPlayState(reason) }
+            },
+        )
         fadeEngine = engine
 
         val forwardingPlayer = object : ForwardingPlayer(player) {
@@ -1345,6 +1355,8 @@ class YosPlaybackService : MediaSessionService() {
                 if (playWhenReady) engine.play() else engine.pause()
             }
 
+            override fun getPlayWhenReady(): Boolean = engine.playWhenReadyForSession
+
             override fun isPlaying(): Boolean = engine.isPlayingForSession
 
             // The engine drives the player's volume for fades. Controllers see
@@ -1352,7 +1364,13 @@ class YosPlaybackService : MediaSessionService() {
             override fun getVolume(): Float = engine.userVolume
 
             override fun setVolume(volume: Float) {
+                val previous = engine.userVolume
                 engine.userVolume = volume
+                if (engine.userVolume != previous) {
+                    filteredListeners.values.toList().forEach {
+                        it.notifyUserVolumeChanged(engine.userVolume)
+                    }
+                }
             }
 
             override fun seekTo(positionMs: Long) =
@@ -1449,11 +1467,16 @@ class YosPlaybackService : MediaSessionService() {
 
             override fun stop() = afterPendingTransitions { super.stop() }
 
-            private val filteredListeners = HashMap<Player.Listener, Player.Listener>()
-
             override fun addListener(listener: Player.Listener) {
                 if (listener in filteredListeners) return
-                val filtered = UpcomingSourceUpdateFilter(player, listener, dropVolumeChanges = true)
+                val filtered = UpcomingSourceUpdateFilter(
+                    player = player,
+                    delegate = listener,
+                    dropVolumeChanges = true,
+                    sessionPlayer = this,
+                    sessionPlayWhenReady = { engine.playWhenReadyForSession },
+                    sessionIsPlaying = { engine.isPlayingForSession },
+                )
                 filteredListeners[listener] = filtered
                 super.addListener(filtered)
             }

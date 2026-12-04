@@ -160,6 +160,34 @@ class CrossfadePolicyTest {
     }
 
     @Test
+    fun zeroAlbumIdFallsBackToTitleAndArtist() {
+        assertFalse(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 0L, album = "Album A", number = 1),
+                track(albumId = 0L, album = "Album B", number = 2),
+            )
+        )
+        assertFalse(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 0L, album = null, number = 1),
+                track(albumId = 0L, album = null, number = 2),
+            )
+        )
+        assertTrue(
+            CrossfadePolicy.isGaplessAlbumTransition(
+                track(albumId = 0L, album = "Same Album", albumArtist = "Artist", number = 1),
+                track(albumId = 0L, album = "Same Album", albumArtist = "Artist", number = 2),
+            )
+        )
+        assertNotNull(
+            plan(
+                current = track(albumId = 0L, album = "Album A", number = 1),
+                next = track(albumId = 0L, album = "Album B", number = 2),
+            )
+        )
+    }
+
+    @Test
     fun blankAlbumTitlesAreNotTheSameAlbum() {
         assertFalse(
             CrossfadePolicy.isGaplessAlbumTransition(
@@ -230,6 +258,7 @@ class CrossfadePolicyTest {
         assertEquals(far, CrossfadePolicy.nextCheckDelayMs(null, 0L, near, far))
         assertEquals(far, CrossfadePolicy.nextCheckDelayMs(testPlan, 10_000L, near, far))
         assertEquals(near, CrossfadePolicy.nextCheckDelayMs(testPlan, 96_500L, near, far))
+        assertEquals(15L, CrossfadePolicy.nextCheckDelayMs(testPlan, 99_985L, near, far))
         assertEquals(near, CrossfadePolicy.nextCheckDelayMs(testPlan, 100_200L, near, far))
         assertEquals(far, CrossfadePolicy.nextCheckDelayMs(testPlan, 110_000L, near, far))
     }
