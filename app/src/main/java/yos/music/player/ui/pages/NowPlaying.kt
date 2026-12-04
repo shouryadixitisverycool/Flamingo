@@ -804,7 +804,8 @@ fun NowPlaying(
 @ReadOnlyComposable
 private fun isLargeLandscape(): Boolean {
     val configuration = LocalConfiguration.current
-    // screenHeightDp already excludes the status and navigation bars.
+    // With targetSdk 34, screenHeightDp excludes the status and navigation bars. From
+    // targetSdk 35 it includes them, so raising targetSdk needs this gate revisited.
     val minHeight = LargeLandscapeTopPadding + LargeLandscapeControlsHeight +
         AlbumExtraHeight + LargeLandscapeMinArtworkWidth
     return configuration.screenWidthDp > configuration.screenHeightDp &&
@@ -848,6 +849,8 @@ private fun LargeLandscapeNowPlaying(
     Modifier
         .fillMaxSize()
         .statusBarsPadding()
+        // Displays narrower than 600dp put the navigation bar on the side in landscape.
+        .navigationBarsPadding(bottom = false)
         .padding(top = LargeLandscapeTopPadding)
 ) {
     val navigationBarHeight = with(LocalDensity.current) {
