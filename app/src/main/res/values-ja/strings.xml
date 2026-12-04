@@ -274,4 +274,12 @@
     <string name="settings_stats_export_done_toast">統計をエクスポートしました</string>
     <string name="settings_stats_export_failed_toast">エクスポートに失敗しました</string>
     <string name="settings_stats_cancel">キャンセル</string>
+
+    <!-- Library: pinned and recently added albums -->
+    <string name="album_action_pin">アルバムをピン留め</string>
+    <string name="album_action_unpin">アルバムのピン留めを解除</string>
+    <string name="album_pin_toast">「%1$s」をピン留めしました</string>
+    <string name="album_unpin_toast">「%1$s」のピン留めを解除しました</string>
+    <string name="page_library_pinned_albums">ピン留め</string>
+    <string name="page_library_recently_added">最近追加した項目</string>
 </resources>
