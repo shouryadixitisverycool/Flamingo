@@ -19,9 +19,11 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
 import java.io.File
@@ -184,16 +186,19 @@ object LyricFonts {
         arabicMode: String = ARABIC_SYSTEM
     ) {
         fileLock.withLock {
-            withContext(Dispatchers.IO) { fontFile(context, slot).delete() }
-            withContext(Dispatchers.Main + NonCancellable) {
-                when (slot) {
-                    Slot.Primary -> SettingsLibrary.LyricFontName = ""
-                    Slot.Arabic -> {
-                        SettingsLibrary.LyricArabicFont = arabicMode
-                        SettingsLibrary.LyricArabicFontName = ""
+            coroutineContext.ensureActive()
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { fontFile(context, slot).delete() }
+                withContext(Dispatchers.Main) {
+                    when (slot) {
+                        Slot.Primary -> SettingsLibrary.LyricFontName = ""
+                        Slot.Arabic -> {
+                            SettingsLibrary.LyricArabicFont = arabicMode
+                            SettingsLibrary.LyricArabicFontName = ""
+                        }
                     }
+                    fileRevision++
                 }
-                fileRevision++
             }
         }
     }
