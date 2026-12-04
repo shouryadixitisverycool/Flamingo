@@ -5,126 +5,279 @@ import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import yos.music.player.code.AnimatedArtworkLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import java.io.File
+import kotlin.math.roundToInt
 
+/**
+ * Shared by the Now Playing cover card and the full-width backdrop. [AnimatedAlbumCoverPlayback]
+ * writes it; the surfaces only read it, so they recompose without restarting the player.
+ */
 @Stable
-class AnimatedAlbumCoverState internal constructor(
-    internal val player: ExoPlayer?,
-    internal val isPlaying: Boolean,
-    internal val videoPrepared: Boolean
-)
+class AnimatedAlbumCoverState internal constructor()
+{
+    internal var player by mutableStateOf<ExoPlayer?>(null)
+    internal var videoPrepared by mutableStateOf(false)
+
+    /** Video height divided by width, or 0 until the first frame size is known. */
+    internal var videoAspectRatio by mutableFloatStateOf(0f)
+
+    /** True while the playing video is the `.tall` variant. */
+    var isTall by mutableStateOf(false)
+        internal set
+
+    /** Bottom of the cover card measured from the backdrop's top edge, in pixels. */
+    internal var coverBottomPx by mutableIntStateOf(0)
+    internal var backdropCoordinates: LayoutCoordinates? = null
+
+    /** True once a video frame is on screen. */
+    val isShowing: Boolean
+        get() = player != null && videoPrepared
+}
 
 @Composable
-fun rememberAnimatedAlbumCoverState(
-    music: YosMediaItem?,
-    isPlaying: Boolean,
-    active: Boolean
-): AnimatedAlbumCoverState
+fun rememberAnimatedAlbumCoverState(): AnimatedAlbumCoverState = remember { AnimatedAlbumCoverState() }
+
+/**
+ * Finds the animated cover for [music] and runs a muted, looping player for it while [active].
+ *
+ * [allowTall] picks the `.tall` video when one exists. Pass false where the cover stays in its
+ * square card, such as the large-screen landscape layout.
+ */
+@Composable
+fun AnimatedAlbumCoverPlayback(
+    state: AnimatedAlbumCoverState,
+    music: () -> YosMediaItem?,
+    isPlaying: () -> Boolean,
+    active: () -> Boolean,
+    allowTall: Boolean
+)
 {
     val context = LocalContext.current
+    val currentMusic = music()
+    val isActive = active()
     val animatedAlbumCovers = SettingsLibrary.AnimatedAlbumCovers
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
-    var animatedArtworkFile by remember(music?.uri, music?.album, active, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist) {
-        mutableStateOf<File?>(null)
+    val lookupKeys = arrayOf(currentMusic?.uri, currentMusic?.album, isActive, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
+    var animatedArtwork by remember(*lookupKeys) {
+        mutableStateOf<AnimatedArtworkLibrary.AnimatedArtwork?>(null)
     }
 
-    LaunchedEffect(music?.uri, music?.album, active, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
+    LaunchedEffect(*lookupKeys)
     {
-        animatedArtworkFile = if (!active || music == null)
+        animatedArtwork = if (!isActive || currentMusic == null)
         {
             null
         }
         else
         {
-            AnimatedArtworkLibrary.resolveArtworkFile(context.applicationContext, music)
+            AnimatedArtworkLibrary.resolveArtwork(context.applicationContext, currentMusic)
         }
     }
 
-    val artworkFile = animatedArtworkFile
-    if (artworkFile == null) {return AnimatedAlbumCoverState(null, isPlaying, false)}
+    val artwork = animatedArtwork
+    val tallArtworkFile = artwork?.tall?.takeIf { allowTall }
+    val artworkFile: File? = tallArtworkFile ?: artwork?.square
+    val artworkIsTall = artworkFile != null && artworkFile == tallArtworkFile
 
-    val artworkUri = remember(artworkFile) { Uri.fromFile(artworkFile) }
-    val latestIsPlaying = rememberUpdatedState(isPlaying)
-    var videoPrepared by remember(artworkFile) { mutableStateOf(false) }
-    val player = remember(artworkFile) {
-        ExoPlayer.Builder(context.applicationContext).build().apply {
+    DisposableEffect(artworkFile)
+    {
+        if (artworkFile == null)
+        {
+            state.player = null
+            state.videoPrepared = false
+            state.videoAspectRatio = 0f
+            return@DisposableEffect onDispose {}
+        }
+
+        val player = ExoPlayer.Builder(context.applicationContext).build().apply {
             volume = 0f
             trackSelectionParameters = trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()
             repeatMode = Player.REPEAT_MODE_ONE
-            setMediaItem(MediaItem.fromUri(artworkUri))
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(artworkFile)))
             prepare()
         }
-    }
 
-    DisposableEffect(player)
-    {
         val listener = object : Player.Listener
         {
             override fun onRenderedFirstFrame()
             {
-                videoPrepared = true
+                state.videoPrepared = true
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize)
+            {
+                if (videoSize.width > 0 && videoSize.height > 0)
+                {
+                    state.videoAspectRatio = videoSize.height / (videoSize.width * videoSize.pixelWidthHeightRatio)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException)
             {
-                videoPrepared = false
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int)
-            {
-                if (playbackState == Player.STATE_ENDED && latestIsPlaying.value)
-                {
-                    player.seekTo(0L)
-                    player.play()
-                }
+                state.videoPrepared = false
             }
         }
 
         player.addListener(listener)
+        state.videoPrepared = false
+        state.videoAspectRatio = 0f
+        state.isTall = artworkIsTall
+        state.player = player
+
         onDispose {
+            if (state.player === player)
+            {
+                state.player = null
+                state.videoPrepared = false
+            }
             player.removeListener(listener)
             player.release()
         }
     }
 
-    LaunchedEffect(player, isPlaying)
+    // Read play state in a flow, not in composition, so play/pause doesn't recompose callers.
+    LaunchedEffect(state.player)
     {
-        player.playWhenReady = isPlaying
-        if (isPlaying) {player.play()} else {player.pause()}
+        val player = state.player ?: return@LaunchedEffect
+        snapshotFlow { isPlaying() }.collect { playing ->
+            player.playWhenReady = playing
+        }
     }
-
-    return AnimatedAlbumCoverState(player, isPlaying, videoPrepared)
 }
 
+/**
+ * Draws the animated cover inside the square cover card. Use it where the card is the only
+ * surface, such as the large-screen landscape layout.
+ */
 @Composable
 fun BoxScope.AnimatedAlbumCoverOverlay(state: AnimatedAlbumCoverState)
+{
+    AnimatedAlbumCoverVideo(state, Modifier.matchParentSize())
+}
+
+/**
+ * Full-width animated cover pinned to the top of Now Playing on phones, with the bottom edge
+ * faded into the background the way Apple Music shows motion art.
+ *
+ * A square video reaches down to the bottom of the cover card. A `.tall` video fills the
+ * screen and fades out above the controls.
+ */
+@Composable
+fun AnimatedAlbumCoverBackdrop(
+    state: AnimatedAlbumCoverState,
+    visible: () -> Boolean,
+    modifier: Modifier = Modifier
+)
+{
+    val backdropAlpha by animateFloatAsState(
+        targetValue = if (visible() && state.isShowing) {1f} else {0f},
+        animationSpec = tween(durationMillis = 300),
+        label = "AnimatedAlbumCoverBackdropAlpha"
+    )
+
+    Box(
+        modifier
+            .onPlaced { state.backdropCoordinates = it }
+            .layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val height = when
+                {
+                    state.isTall -> constraints.maxHeight
+                    state.coverBottomPx > 0 -> state.coverBottomPx.coerceAtMost(constraints.maxHeight)
+                    else -> width.coerceAtMost(constraints.maxHeight)
+                }
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) {
+                    placeable.place(0, 0)
+                }
+            }
+            .graphicsLayer {
+                alpha = backdropAlpha
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                val fadeStart = if (state.isTall) {TallFadeStart} else {SquareFadeStart}
+                val fadeEnd = if (state.isTall) {TallFadeEnd} else {1f}
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black,
+                        fadeStart to Color.Black,
+                        fadeEnd to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        if (backdropAlpha > 0f)
+        {
+            AnimatedAlbumCoverVideo(state, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/**
+ * Reports where the cover card ends so [AnimatedAlbumCoverBackdrop] can stretch a square video
+ * down to it. Writes state only when the distance changes, not on every sheet drag frame.
+ */
+fun Modifier.animatedAlbumCoverBounds(state: AnimatedAlbumCoverState): Modifier =
+    onGloballyPositioned { coordinates ->
+        val backdropCoordinates = state.backdropCoordinates?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+        if (!coordinates.isAttached) {return@onGloballyPositioned}
+
+        val coverBottomPx = backdropCoordinates.localBoundingBoxOf(coordinates, clipBounds = false).bottom.roundToInt()
+        if (coverBottomPx != state.coverBottomPx) {state.coverBottomPx = coverBottomPx}
+    }
+
+private const val SquareFadeStart = 0.55f
+private const val TallFadeStart = 0.45f
+private const val TallFadeEnd = 0.8f
+
+/** Plays the video center-cropped to fill [modifier]'s bounds, fading in on the first frame. */
+@Composable
+private fun AnimatedAlbumCoverVideo(state: AnimatedAlbumCoverState, modifier: Modifier)
 {
     val player = state.player ?: return
     var textureView by remember(player) { mutableStateOf<TextureView?>(null) }
@@ -141,30 +294,46 @@ fun BoxScope.AnimatedAlbumCoverOverlay(state: AnimatedAlbumCoverState)
         }
     }
 
-    AndroidView(
-        factory = { viewContext ->
-            TextureView(viewContext).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            }
-        },
-        update = { view ->
-            if (view.tag != player)
-            {
-                view.tag = player
-                textureView = view
-                player.setVideoTextureView(view)
-            }
-
-            player.playWhenReady = state.isPlaying
-            if (state.isPlaying) {player.play()} else {player.pause()}
-        },
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = videoAlpha
-            }
-    )
+    Box(modifier.clipToBounds()) {
+        AndroidView(
+            factory = { viewContext ->
+                TextureView(viewContext).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                if (view.tag != player)
+                {
+                    view.tag = player
+                    textureView = view
+                    player.setVideoTextureView(view)
+                }
+            },
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    // A TextureView stretches the frame to its own size, so size it to the
+                    // video's aspect ratio and let the parent clip the overflow.
+                    val containerWidth = constraints.maxWidth
+                    val containerHeight = constraints.maxHeight
+                    val aspectRatio = state.videoAspectRatio
+                    val (videoWidth, videoHeight) = when
+                    {
+                        aspectRatio <= 0f -> containerWidth to containerHeight
+                        containerHeight > containerWidth * aspectRatio ->
+                            (containerHeight / aspectRatio).roundToInt() to containerHeight
+                        else -> containerWidth to (containerWidth * aspectRatio).roundToInt()
+                    }
+                    val placeable = measurable.measure(Constraints.fixed(videoWidth, videoHeight))
+                    layout(containerWidth, containerHeight) {
+                        placeable.place((containerWidth - videoWidth) / 2, (containerHeight - videoHeight) / 2)
+                    }
+                }
+                .graphicsLayer {
+                    alpha = videoAlpha
+                }
+        )
+    }
 }

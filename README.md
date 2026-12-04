@@ -43,6 +43,11 @@ Flamingo supports parsing and display of `full TTML` and `various LRC formats` l
 
 For the full list, see [Flamingo Lyric Format Support](docs/LyricFormatSupport_en.md).
 
+### Animated Album Covers
+Put a video at `anim/<album name>.mp4` in your music folder and it plays in place of the cover on Now Playing. Add `anim/<album name>.tall.mp4` for a full-screen portrait cover on phones. Turn the feature on in Settings > User Interface > Animated Album Covers.
+
+For folder layout and naming rules, see [Animated Album Covers](docs/AnimatedCovers.md).
+
 ### Multiple Extension Support
 
 Lyric Getter API

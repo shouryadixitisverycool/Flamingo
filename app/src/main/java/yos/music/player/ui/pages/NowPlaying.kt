@@ -4,6 +4,7 @@ package yos.music.player.ui.pages
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -110,6 +111,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -185,7 +187,11 @@ import yos.music.player.ui.widgets.basic.SheetAnimatedContent
 import yos.music.player.ui.widgets.basic.SheetNavigationBackward
 import yos.music.player.ui.widgets.basic.SheetNavigationForward
 import yos.music.player.ui.widgets.basic.ActionSheetBody
+import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverBackdrop
 import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverOverlay
+import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverPlayback
+import yos.music.player.ui.widgets.basic.AnimatedAlbumCoverState
+import yos.music.player.ui.widgets.basic.animatedAlbumCoverBounds
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.YosBottomSheetDialog
 import yos.music.player.ui.widgets.basic.rememberAnimatedAlbumCoverState
@@ -308,6 +314,22 @@ fun NowPlaying(
                 showNowPlaying() &&
                 lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
         }
+        // Phones show animated covers full width with a faded bottom edge. The large-screen
+        // landscape layout keeps them inside the square cover card.
+        val configuration = LocalConfiguration.current
+        val largeScreenLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            configuration.smallestScreenWidthDp >= 600
+        val animatedAlbumCoverState = rememberAnimatedAlbumCoverState()
+
+        YosWrapper {
+            AnimatedAlbumCoverPlayback(
+                state = animatedAlbumCoverState,
+                music = { thisMusicPlaying.value },
+                isPlaying = isPlayingStatusLambda,
+                active = animatedAlbumCoverActive,
+                allowTall = !largeScreenLandscape
+            )
+        }
 
         val lastClickTime = rememberSaveable(key = "NowPlaying_lastClickTime") {
             mutableLongStateOf(0L)
@@ -365,6 +387,16 @@ fun NowPlaying(
                 nowPage = { nowPageLambda() },
                 showMiniPlayer = showMiniPlayer
             )
+        }
+
+        // 动态封面全屏背景
+        if (!largeScreenLandscape) {
+            YosWrapper {
+                AnimatedAlbumCoverBackdrop(
+                    state = animatedAlbumCoverState,
+                    visible = { nowPageLambda() == Album }
+                )
+            }
         }
 
 
@@ -494,8 +526,9 @@ fun NowPlaying(
                                                     visible = isVisible
                                                 ),
                                                 music = { thisMusicPlaying.value },
-                                                animatedAlbumCoverActive = animatedAlbumCoverActive,
-                                                isPlaying = isPlayingStatusLambda
+                                                isPlaying = isPlayingStatusLambda,
+                                                animatedAlbumCoverState = animatedAlbumCoverState,
+                                                fullBleedAnimatedCover = !largeScreenLandscape
                                             )
                                             AnimatedContent(
                                                 targetState = thisMusicPlaying.value,
@@ -798,11 +831,13 @@ fun NowPlaying(
 private fun ColumnScope.Album(
     modifier: Modifier,
     music: () -> YosMediaItem?,
-    animatedAlbumCoverActive: () -> Boolean,
-    isPlaying: () -> Boolean
+    isPlaying: () -> Boolean,
+    animatedAlbumCoverState: AnimatedAlbumCoverState,
+    fullBleedAnimatedCover: Boolean
 ) = Box(
     Modifier
         .weight(1f)
+        .animatedAlbumCoverBounds(animatedAlbumCoverState)
         .padding(top = 20.dp)
         .padding(horizontal = 15.dp)
         .padding(bottom = 33.dp),
@@ -822,10 +857,11 @@ private fun ColumnScope.Album(
         visibilityThreshold = 0.001f
     )
 
-    val animatedAlbumCoverState = rememberAnimatedAlbumCoverState(
-        music = music(),
-        isPlaying = isPlaying(),
-        active = animatedAlbumCoverActive()
+    // On phones the animated cover plays in the full-width backdrop, so the card steps aside.
+    val coverCardAlpha = animateFloatAsState(
+        targetValue = if (fullBleedAnimatedCover && animatedAlbumCoverState.isShowing) 0f else 1f,
+        animationSpec = tween(durationMillis = 300),
+        label = "AlbumCoverCardAlpha"
     )
 
     YosWrapper {
@@ -834,6 +870,7 @@ private fun ColumnScope.Album(
                 .fillMaxWidth()
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = coverCardAlpha.value
                     // scaleX = scale.value
                     // scaleY = scale.value
                 }
@@ -856,8 +893,8 @@ private fun ColumnScope.Album(
                 .then(modifier),
             imageQuality = ImageQuality.RAW,
             shadowOverlay = true,
-            overlayContent = {
-                AnimatedAlbumCoverOverlay(animatedAlbumCoverState)
+            overlayContent = if (fullBleedAnimatedCover) null else {
+                { AnimatedAlbumCoverOverlay(animatedAlbumCoverState) }
             }
         )
     }

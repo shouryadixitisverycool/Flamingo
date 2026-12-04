@@ -25,7 +25,7 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">动态专辑封面</string>
-    <string name="settings_library_animated_album_covers_desc">播放歌曲目录下 anim 文件夹中的本地专辑 MP4。API 下载内容会保存在应用缓存中。</string>
+    <string name="settings_library_animated_album_covers_desc">播放歌曲所在文件夹或其上级文件夹中 anim 文件夹里的专辑视频。API 下载内容会保存在应用缓存中。</string>
     <string name="settings_library_animated_album_covers_use_api">使用 API（需要互联网）</string>
     <string name="settings_library_animated_album_cover_blacklist">动态封面黑名单</string>
     <string name="settings_library_animated_album_cover_blacklist_placeholder">每行一个专辑</string>
