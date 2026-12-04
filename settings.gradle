@@ -3,11 +3,6 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        jcenter()
-        maven { url 'https://jitpack.io' }
-        maven { url "https://oss.sonatype.org/content/repositories/snapshots/" }
-        maven { url 'https://www.jitpack.io' }
-        maven { url 'https://maven.aliyun.com/repository/public' }
     }
 }
 dependencyResolutionManagement {
@@ -15,11 +10,25 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        jcenter()
-        maven { url 'https://jitpack.io' }
-        maven { url "https://oss.sonatype.org/content/repositories/snapshots/" }
-        maven { url 'https://www.jitpack.io' }
-        maven { url 'https://maven.aliyun.com/repository/public' }
+        // Builds GitHub repos on demand. Only consulted for com.github.*
+        // (data-saver, taglib, Lyric-Getter-Api).
+        maven {
+            url = 'https://jitpack.io'
+            content {
+                includeGroupByRegex 'com\\.github\\..*'
+            }
+        }
+        // tinypinyin 2.0.2 was only ever published to JCenter, which no longer
+        // serves it. Aliyun's JCenter mirror still has it. Limit this repo to
+        // that one module, and that module to this repo.
+        exclusiveContent {
+            forRepository {
+                maven { url = 'https://maven.aliyun.com/repository/jcenter' }
+            }
+            filter {
+                includeModule 'com.github.promeg', 'tinypinyin'
+            }
+        }
     }
 }
 rootProject.name = "Flamingo"
