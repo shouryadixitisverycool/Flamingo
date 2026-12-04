@@ -286,4 +286,5 @@
     <string name="settings_stats_export_done_toast">Statistics exported</string>
     <string name="settings_stats_export_failed_toast">Export failed</string>
     <string name="settings_stats_cancel">Cancel</string>
+    <string name="now_playing_audio_output">Audio output</string>
 </resources>

@@ -2,16 +2,9 @@
 
 package yos.music.player.ui.pages
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothClass
-import android.bluetooth.BluetoothDevice
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -114,6 +107,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,8 +121,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player.REPEAT_MODE_ALL
@@ -150,6 +144,7 @@ import yos.music.player.code.MediaController.musicPlaying
 import yos.music.player.code.MediaController.playingMusicList
 import yos.music.player.code.MediaController.queueShuffleEnabled
 import yos.music.player.code.SystemMediaControlResolver
+import yos.music.player.ui.widgets.audio.rememberBluetoothAudioConnected
 import yos.music.player.code.VolumeChangeReceiver
 import yos.music.player.code.YosPlaybackService
 import yos.music.player.code.utils.lrc.YosMediaEvent
@@ -2222,152 +2217,58 @@ private fun PlayingBar(
 
 }
 
+/**
+ * Output button. Opens the system audio output picker, which is where Bluetooth, wired and cast
+ * targets are chosen. Shows a headphone icon while Bluetooth audio is connected. Icon only: the
+ * box keeps its old height because it also pads the bottom of the controls row.
+ */
 @Composable
 fun RowScope.AirPlay() {
-    val contextCompose = LocalContext.current
-    val bluetoothAdapter: BluetoothAdapter? = BluetoothAdapter.getDefaultAdapter()
-    val connectedDevices =
-        remember("AirPlay_connectedDevices") { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
-    val audioDeviceName = remember("AirPlay_audioDeviceName") { mutableStateOf("") }
-    val showName = remember("AirPlay_showName") { mutableStateOf(false) }
+    val context = LocalContext.current
+    val outputPicker = remember(context) { SystemMediaControlResolver(context) }
+    val bluetoothAudioConnected = rememberBluetoothAudioConnected()
+    val label = stringResource(R.string.now_playing_audio_output)
 
-    YosWrapper {
-        DisposableEffect(Unit) {
-            val filter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED).apply {
-                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-                addAction("yos.music.player.BLUETOOTH_STATUS_REFRESH")
-            }
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context?, intent: Intent?) {
-                    val action = intent?.action
-                    if (action == BluetoothDevice.ACTION_ACL_CONNECTED || action == BluetoothDevice.ACTION_ACL_DISCONNECTED || action == "yos.music.player.BLUETOOTH_STATUS_REFRESH") {
-                        if (ActivityCompat.checkSelfPermission(
-                                contextCompose,
-                                Manifest.permission.BLUETOOTH_CONNECT
-                            ) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            return
-                        }
-                        connectedDevices.value =
-                            bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
-
-                        val thisName =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                connectedDevices.value.firstOrNull { it.bluetoothClass.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && it.isConnected() }?.alias
-                            } else {
-                                connectedDevices.value.firstOrNull { it.bluetoothClass.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && it.isConnected() }?.name
-                            }
-                        showName.value = thisName != null
-                        if (thisName != null) {
-                            audioDeviceName.value = thisName.trim()
-                        }
-                    }
-                }
-            }
-            // Use ContextCompat to handle the Android-14+ requirement that
-            // registerReceiver carry an explicit export flag, transparently
-            // on older API levels. Mirrors the existing TIRAMISU branch's
-            // RECEIVER_EXPORTED choice to preserve behavior.
-            ContextCompat.registerReceiver(
-                contextCompose,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-
-            if (ActivityCompat.checkSelfPermission(
-                    contextCompose,
-                    Manifest.permission.BLUETOOTH_CONNECT
-                ) == PackageManager.PERMISSION_GRANTED
-            ) {
-                connectedDevices.value = bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
-                val thisName =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        connectedDevices.value.firstOrNull { it.bluetoothClass.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && it.isConnected() }?.alias
-                    } else {
-                        connectedDevices.value.firstOrNull { it.bluetoothClass.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && it.isConnected() }?.name
-                    }
-                showName.value = thisName != null
-                if (thisName != null) {
-                    audioDeviceName.value = thisName.trim()
-                }
-            }
-
-            onDispose {
-                runCatching {
-                    contextCompose.unregisterReceiver(receiver)
-                }
-            }
-        }
-    }
-
-    YosWrapper {
-        val context = LocalContext.current
-
-        val systemMediaControlResolver = SystemMediaControlResolver(context)
-
-        Column(
-            modifier = Modifier
-                .heightIn(min = 53.dp)
-                .navigationBarsHeight(48.dp)
-                .weight(1f)
-                .clickable(
-                    onClick = {
-                        systemMediaControlResolver.intentSystemMediaDialog()
-                    },
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(modifier = Modifier.height(36.dp), contentAlignment = Alignment.Center) {
-                AnimatedContent(targetState = showName.value, transitionSpec = {
-                    (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
-                        scaleOut(
-                            targetScale = 0.3f
-                        ) + fadeOut()
-                    )
-                }, contentAlignment = Alignment.Center) {
-                    if (it) {
-                        Icon(
-                            painterResource(id = R.drawable.ic_earphone),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(27.dp)
-                        )
-                    } else {
-                        Icon(
-                            painterResource(id = R.drawable.ic_nowplaying_airplay),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(21.5.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(showName.value, enter = scaleIn(initialScale = 0.3f) + fadeIn(), exit = scaleOut(
-                targetScale = 0.3f
-            ) + fadeOut()) {
-                Text(
-                    text = audioDeviceName.value,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp,
-                    lineHeight = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+    Box(
+        modifier = Modifier
+            .heightIn(min = 53.dp)
+            .navigationBarsHeight(48.dp)
+            .weight(1f)
+            .clickable(
+                onClick = { outputPicker.intentSystemMediaDialog() },
+                onClickLabel = label,
+                role = Role.Button,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() })
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(modifier = Modifier.height(36.dp), contentAlignment = Alignment.Center) {
+            AnimatedContent(targetState = bluetoothAudioConnected, transitionSpec = {
+                (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
+                    scaleOut(
+                        targetScale = 0.3f
+                    ) + fadeOut()
                 )
+            }, contentAlignment = Alignment.Center) { connected ->
+                if (connected) {
+                    Icon(
+                        painterResource(id = R.drawable.ic_earphone),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(27.dp)
+                    )
+                } else {
+                    Icon(
+                        painterResource(id = R.drawable.ic_nowplaying_airplay),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(21.5.dp)
+                    )
+                }
             }
         }
     }
-}
-
-private fun BluetoothDevice.isConnected(): Boolean {
-    return runCatching {
-        val isConnectedMethod =
-            BluetoothDevice::class.java.getMethod("isConnected")
-        isConnectedMethod.isAccessible = true
-        isConnectedMethod.invoke(this) as Boolean
-    }.getOrDefault(false)
 }
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
@@ -2719,7 +2620,7 @@ private fun PlayerControl(
             }
 
             // 边距填充
-            // 为显示设备名称，迁移到 AirPlay 底部处理
+            // 由 AirPlay 按钮的最小高度处理
         }
     }
 }
