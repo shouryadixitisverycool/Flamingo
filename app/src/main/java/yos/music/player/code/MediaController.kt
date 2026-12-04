@@ -74,6 +74,7 @@ import yos.music.player.code.utils.lrc.YosLrcFactory
 import yos.music.player.code.utils.lrc.YosParsedLyricData
 import yos.music.player.code.utils.lrc.YosTtmlFactory
 import yos.music.player.code.utils.player.FadeExo.fadePlay
+import yos.music.player.code.utils.player.PlatformAudioBecomingNoisyMonitor
 import yos.music.player.code.utils.player.PlatformAudioFocusControl
 import yos.music.player.code.utils.player.PlaybackFadeEngine
 import yos.music.player.data.libraries.MusicLibrary
@@ -1320,11 +1321,12 @@ class YosPlaybackService : MediaSessionService() {
             .build()
         val player = ExoPlayer.Builder(this, buildRenderersFactory())
             .setAudioAttributes(audioAttributes, false)
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(false)
             .build()
 
-        // Both players leave focus management to the engine so transient ducking
-        // scales the main track and the crossfade tail together.
+        // Both players leave focus and noisy-output handling to the engine so
+        // transient ducking scales both tracks together and unplugging headphones
+        // during a call cancels auto-resume.
         val filteredListeners = HashMap<Player.Listener, UpcomingSourceUpdateFilter>()
         val audioFocusControl = if (SettingsLibrary.AudioAttributes) {
             PlatformAudioFocusControl(this)
@@ -1340,6 +1342,7 @@ class YosPlaybackService : MediaSessionService() {
                     .build()
             },
             focusControl = audioFocusControl,
+            noisyMonitor = PlatformAudioBecomingNoisyMonitor(this),
             onSessionPlayStateChanged = { reason ->
                 filteredListeners.values.toList().forEach { it.syncSessionPlayState(reason) }
             },
@@ -1376,8 +1379,16 @@ class YosPlaybackService : MediaSessionService() {
                 }
             }
 
-            override fun seekTo(positionMs: Long) =
-                engine.transition { player.seekTo(positionMs) }
+            override fun seekTo(positionMs: Long) {
+                val targetIndex = player.currentMediaItemIndex
+                engine.transition {
+                    if (targetIndex in 0 until player.mediaItemCount) {
+                        player.seekTo(targetIndex, positionMs)
+                    } else {
+                        player.seekTo(positionMs)
+                    }
+                }
+            }
 
             override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
                 engine.transition { player.seekTo(mediaItemIndex, positionMs) }
@@ -1397,10 +1408,11 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekToPreviousMediaItem() =
                 engine.transition { player.seekToPreviousMediaItem() }
 
-            override fun seekToNext() = engine.transition { player.seekToNext() }
+            override fun seekToNext() =
+                engine.transition(skipIfAutoAdvanced = true) { player.seekToNext() }
 
             override fun seekToNextMediaItem() =
-                engine.transition { player.seekToNextMediaItem() }
+                engine.transition(skipIfAutoAdvanced = true) { player.seekToNextMediaItem() }
 
             // A skip or seek waits for the volume dip. Commands that change the
             // queue, its order or the playback state run the waiting skips first,
@@ -1458,7 +1470,10 @@ class YosPlaybackService : MediaSessionService() {
             override fun removeMediaItems(fromIndex: Int, toIndex: Int) =
                 afterPendingTransitions { super.removeMediaItems(fromIndex, toIndex) }
 
-            override fun clearMediaItems() = afterPendingTransitions { super.clearMediaItems() }
+            override fun clearMediaItems() = afterPendingTransitions {
+                super.clearMediaItems()
+                engine.onStopOrClear()
+            }
 
             override fun setRepeatMode(repeatMode: Int) =
                 afterPendingTransitions { super.setRepeatMode(repeatMode) }
@@ -1468,7 +1483,10 @@ class YosPlaybackService : MediaSessionService() {
 
             override fun prepare() = afterPendingTransitions { super.prepare() }
 
-            override fun stop() = afterPendingTransitions { super.stop() }
+            override fun stop() = afterPendingTransitions {
+                super.stop()
+                engine.onStopOrClear()
+            }
 
             override fun addListener(listener: Player.Listener) {
                 if (listener in filteredListeners) return

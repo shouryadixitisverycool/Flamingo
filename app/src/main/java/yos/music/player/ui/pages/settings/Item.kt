@@ -141,12 +141,17 @@ fun SwitchItem(
         }
         onClick?.invoke()
     }) {
-        CupertinoSwitch(checked = checkedLambda(), onCheckedChange = {
-            if (onClick != null){
-                Vibrator.click(context)
-            }
-            onClick?.invoke()
-        }, modifier = Modifier.height(25.dp))
+        CupertinoSwitch(
+            checked = checkedLambda(),
+            onCheckedChange = {
+                if (onClick != null) {
+                    Vibrator.click(context)
+                }
+                onClick?.invoke()
+            },
+            modifier = Modifier.height(25.dp),
+            enabled = enabled,
+        )
     }
 }
 
@@ -168,9 +173,7 @@ fun DefaultItem(
                 }
             )
             .padding(horizontal = 15.dp, vertical = 11.dp)
-            .graphicsLayer {
-                alpha = if (enabled) 1f else 0.6f
-            },
+            .alpha(if (enabled) 1f else 0.6f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(

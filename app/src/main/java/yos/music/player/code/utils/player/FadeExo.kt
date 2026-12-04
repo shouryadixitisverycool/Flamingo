@@ -14,7 +14,6 @@ import yos.music.player.data.objects.MediaViewModelObject
 @Stable
 object FadeExo {
     fun MediaController.fadePlay() {
-        MediaViewModelObject.isPlaying.value = true
         if (playbackState == Player.STATE_IDLE) {
             prepare()
         }
@@ -22,7 +21,6 @@ object FadeExo {
     }
 
     fun MediaController.fadePause() {
-        MediaViewModelObject.isPlaying.value = false
         pause()
     }
 

@@ -1,6 +1,9 @@
 package yos.music.player.code.utils.player
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -9,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -179,6 +183,62 @@ class PlatformAudioFocusControl(
     }
 }
 
+/**
+ * Watches [AudioManager.ACTION_AUDIO_BECOMING_NOISY] while playback is active
+ * or waiting for transient focus to return, so disconnecting headphones during
+ * a phone call cancels auto-resume instead of playing on the speaker.
+ */
+interface AudioBecomingNoisyMonitor {
+    fun setListener(listener: (() -> Unit)?)
+    fun setEnabled(enabled: Boolean)
+    fun release()
+}
+
+class PlatformAudioBecomingNoisyMonitor(
+    context: Context,
+    private val handler: Handler = Handler(Looper.getMainLooper()),
+) : AudioBecomingNoisyMonitor {
+    private val appContext = context.applicationContext
+    private var listener: (() -> Unit)? = null
+    private var registered = false
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            if (Looper.myLooper() == handler.looper) {
+                if (registered) listener?.invoke()
+            } else {
+                handler.post { if (registered) listener?.invoke() }
+            }
+        }
+    }
+
+    override fun setListener(listener: (() -> Unit)?) {
+        this.listener = listener
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        if (enabled == registered) return
+        if (enabled) {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            registered = true
+        } else {
+            registered = false
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+    }
+
+    override fun release() {
+        listener = null
+        setEnabled(false)
+    }
+}
+
 internal interface FadeTickScheduler {
     fun postImmediate(runnable: Runnable)
     fun postDelayed(runnable: Runnable, delayMs: Long)
@@ -274,6 +334,7 @@ class PlaybackFadeEngine internal constructor(
     private val clock: () -> Long,
     private val settings: FadeSettings,
     private val focusControl: AudioFocusControl? = null,
+    private val noisyMonitor: AudioBecomingNoisyMonitor? = null,
     private val onSessionPlayStateChanged: ((reason: Int) -> Unit)? = null,
     registerAsActive: Boolean = false,
 ) {
@@ -281,6 +342,7 @@ class PlaybackFadeEngine internal constructor(
         player: ExoPlayer,
         createTailPlayer: () -> ExoPlayer,
         focusControl: AudioFocusControl? = null,
+        noisyMonitor: AudioBecomingNoisyMonitor? = null,
         onSessionPlayStateChanged: ((reason: Int) -> Unit)? = null,
     ) : this(
         player = ExoMainPlayerAdapter(player),
@@ -289,6 +351,7 @@ class PlaybackFadeEngine internal constructor(
         clock = { SystemClock.uptimeMillis() },
         settings = LiveFadeSettings,
         focusControl = focusControl,
+        noisyMonitor = noisyMonitor,
         onSessionPlayStateChanged = onSessionPlayStateChanged,
         registerAsActive = true,
     )
@@ -315,11 +378,19 @@ class PlaybackFadeEngine internal constructor(
     private var resumeOnFocusGain: Boolean = false
     private var hasAudioFocus: Boolean = false
 
-    private val pendingTransitions = ArrayList<() -> Unit>()
+    private data class PendingTransition(
+        val skipIfAutoAdvanced: Boolean,
+        val action: () -> Unit,
+    )
+
+    private val pendingTransitions = ArrayList<PendingTransition>()
+    private var runningPendingTransitions = false
+    private var autoTransitionedDuringDip = false
 
     private var tail: FadeTailPlayer? = null
     private var tailPlan: PreparedTail? = null
     private var tailPlaying = false
+    private var pendingTailCleanup = false
     private var startingCrossfade = false
     private var pendingCrossfadeDurationMs: Long = 0L
     private var pendingCrossfadeStartedAtMs: Long = 0L
@@ -352,12 +423,14 @@ class PlaybackFadeEngine internal constructor(
                     AudioFocusGrant.DELAYED -> {
                         resumeOnFocusGain = true
                         targetPlaying = true
+                        updateNoisyMonitor()
                         notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
                         player.pause()
                         return
                     }
                     AudioFocusGrant.FAILED -> {
                         targetPlaying = false
+                        updateNoisyMonitor()
                         notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
                         player.pause()
                         releaseAudioFocus()
@@ -375,6 +448,7 @@ class PlaybackFadeEngine internal constructor(
                 crossfadeIn.set(1f)
                 pauseFade.set(if (fadesEnabled) 0f else 1f)
             }
+            updateNoisyMonitor()
             applyVolumes()
             scheduleTickNow()
         }
@@ -397,6 +471,9 @@ class PlaybackFadeEngine internal constructor(
 
         override fun onMediaItemTransition() {
             if (startingCrossfade) return
+            if (!runningPendingTransitions && pendingTransitions.isNotEmpty()) {
+                autoTransitionedDuringDip = true
+            }
             unseekableTrackKey = null
             // The track changed some other way while a crossfade ran (the
             // queue was replaced, the next track was very short). The tail
@@ -415,12 +492,21 @@ class PlaybackFadeEngine internal constructor(
             when (playbackState) {
                 Player.STATE_ENDED,
                 Player.STATE_IDLE -> {
-                    // End of the queue, or stop(): nothing left to fade into.
+                    // End of the queue, or stop(): nothing left to fade into or resume.
+                    val wasSuppressed = resumeOnFocusGain
+                    if (wasSuppressed) {
+                        resumeOnFocusGain = false
+                        targetPlaying = false
+                    }
                     unseekableTrackKey = null
                     finishTransitionsNow()
                     releaseTail()
                     crossfadeIn.set(1f)
-                    if (!resumeOnFocusGain) releaseAudioFocus()
+                    releaseAudioFocus()
+                    updateNoisyMonitor()
+                    if (wasSuppressed) {
+                        notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                    }
                     applyVolumes()
                 }
 
@@ -433,11 +519,13 @@ class PlaybackFadeEngine internal constructor(
                             AudioFocusGrant.GRANTED -> Unit
                             AudioFocusGrant.DELAYED -> {
                                 resumeOnFocusGain = true
+                                updateNoisyMonitor()
                                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
                                 player.pause()
                             }
                             AudioFocusGrant.FAILED -> {
                                 targetPlaying = false
+                                updateNoisyMonitor()
                                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
                                 player.pause()
                                 releaseAudioFocus()
@@ -454,24 +542,38 @@ class PlaybackFadeEngine internal constructor(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED && tailPlaying) {
                 val wasAwaitingNext = pendingCrossfadeDurationMs > 0L
+                tailPlaying = false
+                tailPlan = null
+                pendingCrossfadeDurationMs = 0L
                 tailFade.set(0f)
-                releaseTail()
+                pendingTailCleanup = true
                 if (wasAwaitingNext) {
                     // Tail ended while the next track was still buffering; don't leave it muted.
                     crossfadeIn.set(1f)
                 }
+                notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 applyVolumes()
-                // Defer tail.release() until the next looper turn so we never
-                // release the tail inside its own listener callback.
+                // Defer stopAndClear()/release() until the next looper turn so we
+                // never mutate or release the tail inside its own listener callback.
                 scheduleTickNow()
             }
         }
 
         override fun onPlayerError(error: Throwable) {
-            Log.w(TAG, "Crossfade tail failed", error)
+            runCatching { Log.w(TAG, "Crossfade tail failed", error) }
+            val failedKey = tailPlan?.let { it.mediaIndex to it.mediaId }
+                ?: player.currentMediaId()?.let { player.currentMediaItemIndex to it }
+            if (failedKey != null) unseekableTrackKey = failedKey
             if (tailPlaying) crossfadeIn.set(1f)
+            val wasPlaying = tailPlaying
+            tailPlaying = false
+            tailPlan = null
+            pendingCrossfadeDurationMs = 0L
             tailFade.set(0f)
-            releaseTail()
+            pendingTailCleanup = true
+            if (wasPlaying) {
+                notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            }
             applyVolumes()
             scheduleTickNow()
         }
@@ -479,12 +581,18 @@ class PlaybackFadeEngine internal constructor(
 
     init {
         focusControl?.setListener { event -> onAudioFocusChange(event) }
+        noisyMonitor?.setListener { onAudioBecomingNoisy() }
         player.addListener(listener)
         pauseFade.set(if (player.playWhenReady || !fadesEnabled) 1f else 0f)
+        updateNoisyMonitor()
         applyVolumes()
         if (registerAsActive) active = this
         scheduleTickNow()
     }
+
+    /** True while either the main player or the crossfade tail is producing audio. */
+    private val hasAudiblePlayback: Boolean
+        get() = player.isPlaying || tailPlaying
 
     /**
      * What the media session reports for `playWhenReady`. Goes false as soon as
@@ -497,11 +605,13 @@ class PlaybackFadeEngine internal constructor(
 
     /**
      * What the media session reports for `isPlaying`. Goes false as soon as a
-     * pause is requested or playback is suppressed for transient focus loss, and
-     * stays false even if ExoPlayer buffers or recovers while fading out.
+     * pause is requested or playback is suppressed for transient focus loss,
+     * stays true while the outgoing crossfade tail is still playing during the
+     * incoming track's brief buffer, and stays false even if ExoPlayer buffers
+     * or recovers while fading out.
      */
     val isPlayingForSession: Boolean
-        get() = targetPlaying && !resumeOnFocusGain && player.isPlaying
+        get() = targetPlaying && !resumeOnFocusGain && hasAudiblePlayback
 
     /**
      * What the media session reports for `playbackSuppressionReason`. Reports
@@ -528,6 +638,7 @@ class PlaybackFadeEngine internal constructor(
                     pauseFade.set(1f)
                     player.play()
                 }
+                updateNoisyMonitor()
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 applyVolumes()
                 scheduleTickNow()
@@ -536,6 +647,7 @@ class PlaybackFadeEngine internal constructor(
             AudioFocusGrant.DELAYED -> {
                 resumeOnFocusGain = true
                 targetPlaying = true
+                updateNoisyMonitor()
                 if (player.playWhenReady) player.pause()
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 applyVolumes()
@@ -544,6 +656,7 @@ class PlaybackFadeEngine internal constructor(
             AudioFocusGrant.FAILED -> {
                 resumeOnFocusGain = false
                 targetPlaying = false
+                updateNoisyMonitor()
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
                 if (player.playWhenReady) player.pause()
                 releaseAudioFocus()
@@ -556,27 +669,65 @@ class PlaybackFadeEngine internal constructor(
      * Fades out over [durationMs] (the play/pause default when null), then
      * pauses. A play() before the fade ends cancels the pause.
      */
-    fun pause(durationMs: Long? = null) {
+    fun pause(
+        durationMs: Long? = null,
+        reason: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+    ) {
         val wasSuppressed = resumeOnFocusGain
         resumeOnFocusGain = false
         targetPlaying = false
+        updateNoisyMonitor()
         val fadeMs = durationMs ?: if (fadesEnabled) PAUSE_FADE_MS else 0L
-        if (fadeMs <= 0L || !player.isPlaying) {
+        if (fadeMs <= 0L || !hasAudiblePlayback) {
             if (fadeMs <= 0L) pauseFade.set(if (fadesEnabled) 0f else 1f)
-            notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            notifySessionPlayState(reason)
             if (player.playWhenReady) {
                 player.pause()
             } else {
+                stopTail(notifySession = false)
+                crossfadeIn.set(1f)
                 releaseAudioFocus()
             }
             if (wasSuppressed) releaseAudioFocus()
             applyVolumes()
             return
         }
-        notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        notifySessionPlayState(reason)
         // The listener resets pauseFade and releases focus once the player has paused.
         pauseFade.rampTo(0f, fadeMs, now) { player.pause() }
         scheduleTickNow()
+    }
+
+    /**
+     * Hard-pauses immediately when audio output becomes noisy (for example,
+     * headphones unplugged), cancelling any pending focus-gain auto-resume.
+     */
+    fun onAudioBecomingNoisy() {
+        if (released) return
+        if (!targetPlaying && !resumeOnFocusGain && !player.playWhenReady) return
+        pause(durationMs = 0L, reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
+    }
+
+    /**
+     * Clears pending focus-gain resume and abandons audio focus when the
+     * controller calls stop() or clears the queue, even if the player was
+     * already in STATE_IDLE.
+     */
+    fun onStopOrClear() {
+        if (released) return
+        val wasActive = targetPlaying || resumeOnFocusGain
+        resumeOnFocusGain = false
+        targetPlaying = false
+        unseekableTrackKey = null
+        finishTransitionsNow()
+        stopTail(notifySession = false)
+        crossfadeIn.set(1f)
+        releaseAudioFocus()
+        updateNoisyMonitor()
+        if (wasActive) {
+            notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        }
+        applyVolumes()
     }
 
     /**
@@ -584,9 +735,13 @@ class PlaybackFadeEngine internal constructor(
      * so it doesn't click. Any running crossfade ends. When fades are off or
      * nothing is playing, the action runs at once (ending any active crossfade
      * immediately and jumping the main track back to full volume).
+     *
+     * When [skipIfAutoAdvanced] is true (used for relative Next commands), a
+     * natural track transition that happened during the 120 ms dip satisfies
+     * that one skip instead of jumping two tracks.
      */
-    fun transition(action: () -> Unit) {
-        if (!fadesEnabled || !targetPlaying || !player.isPlaying) {
+    fun transition(skipIfAutoAdvanced: Boolean = false, action: () -> Unit) {
+        if (!fadesEnabled || !targetPlaying || !hasAudiblePlayback) {
             finishTransitionsNow()
             stopTail()
             crossfadeIn.set(1f)
@@ -594,7 +749,8 @@ class PlaybackFadeEngine internal constructor(
             action()
             return
         }
-        pendingTransitions += action
+        if (pendingTransitions.isEmpty()) autoTransitionedDuringDip = false
+        pendingTransitions += PendingTransition(skipIfAutoAdvanced, action)
         // Already heading down: the action joins the ones that run at the bottom.
         if (transitionFade.isRamping && transitionFade.target == 0f) return
         transitionFade.rampTo(0f, TRANSITION_OUT_MS, now) {
@@ -618,6 +774,7 @@ class PlaybackFadeEngine internal constructor(
         delayedTickQueued = false
         player.removeListener(listener)
         destroyTail()
+        noisyMonitor?.release()
         focusControl?.release()
         hasAudioFocus = false
         resumeOnFocusGain = false
@@ -634,7 +791,21 @@ class PlaybackFadeEngine internal constructor(
         pendingTransitions.clear()
         stopTail()
         crossfadeIn.set(1f)
-        actions.forEach { it() }
+        // Push the muted gain to the player before the seek/skip runs.
+        applyVolumes()
+        runningPendingTransitions = true
+        try {
+            actions.forEach { pending ->
+                if (pending.skipIfAutoAdvanced && autoTransitionedDuringDip) {
+                    autoTransitionedDuringDip = false
+                } else {
+                    pending.action()
+                }
+            }
+        } finally {
+            runningPendingTransitions = false
+            autoTransitionedDuringDip = false
+        }
         if (transitionFade.isRamping && transitionFade.target == 0f) {
             transitionFade.rampTo(1f, TRANSITION_IN_MS, now)
         }
@@ -650,8 +821,9 @@ class PlaybackFadeEngine internal constructor(
                 focusControl?.markLost()
                 duckMultiplier = 1f
                 targetPlaying = false
-                stopTail()
+                stopTail(notifySession = false)
                 crossfadeIn.set(1f)
+                updateNoisyMonitor()
                 // Notify before player.pause() so controllers see AUDIO_FOCUS_LOSS
                 // instead of ExoPlayer's synchronous USER_REQUEST callback.
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
@@ -666,8 +838,9 @@ class PlaybackFadeEngine internal constructor(
                 duckMultiplier = 1f
                 val shouldResume = targetPlaying
                 resumeOnFocusGain = shouldResume
-                stopTail()
+                stopTail(notifySession = false)
                 crossfadeIn.set(1f)
+                updateNoisyMonitor()
                 // Keep targetPlaying = true when resuming on gain so the session
                 // keeps playWhenReady = true with TRANSIENT_AUDIO_FOCUS_LOSS
                 // suppression, preserving foreground-service status across calls.
@@ -698,6 +871,11 @@ class PlaybackFadeEngine internal constructor(
                 }
             }
         }
+    }
+
+    private fun updateNoisyMonitor() {
+        if (released) return
+        noisyMonitor?.setEnabled(targetPlaying || resumeOnFocusGain)
     }
 
     private fun ensureAudioFocus(): AudioFocusGrant {
@@ -748,6 +926,10 @@ class PlaybackFadeEngine internal constructor(
         inTick = true
         val scheduleDelay: Long?
         try {
+            if (pendingTailCleanup) {
+                pendingTailCleanup = false
+                if (settings.crossfadeDurationMs <= 0L) destroyTail() else releaseTail()
+            }
             maybeStartPendingCrossfadeRamps()
             val t = now
             pauseFade.tick(t)
@@ -755,7 +937,7 @@ class PlaybackFadeEngine internal constructor(
             crossfadeIn.tick(t)
             tailFade.tick(t)
             scheduleDelay = runCatching { scheduleCrossfade() }
-                .onFailure { Log.w(TAG, "Crossfade scheduling failed", it) }
+                .onFailure { runCatching { Log.w(TAG, "Crossfade scheduling failed", it) } }
                 .getOrNull()
             applyVolumes()
         } finally {
@@ -901,13 +1083,17 @@ class PlaybackFadeEngine internal constructor(
 
     private fun startCrossfade(plan: CrossfadePlan) {
         val tailPlayer = tail ?: return
-        // Only re-align the tail if the main looper woke well off the prepared
-        // position; small tick jitter isn't worth triggering an async rebuffer.
-        val drift = player.currentPosition - tailPlayer.currentPosition
-        if (abs(drift) > RESYNC_THRESHOLD_MS) tailPlayer.seekTo(player.currentPosition)
+        // If the main thread stalled well past the prepared start position,
+        // skip the crossfade rather than re-seeking a ready tail into buffering.
+        val drift = abs(player.currentPosition - tailPlayer.currentPosition)
+        if (drift > MAX_START_DRIFT_MS) {
+            releaseTail()
+            return
+        }
 
         tailPlaying = true
         tailPlan = null
+        pendingTailCleanup = false
         unseekableTrackKey = null
         pendingCrossfadeDurationMs = 0L
         tailFade.set(1f)
@@ -955,37 +1141,46 @@ class PlaybackFadeEngine internal constructor(
     }
 
     /** Stops the tail at once, whether it was prepared or playing. */
-    private fun stopTail() {
+    private fun stopTail(notifySession: Boolean = true) {
         pendingCrossfadeDurationMs = 0L
         tailFade.set(0f)
         if (settings.crossfadeDurationMs <= 0L) {
-            destroyTail()
+            destroyTail(notifySession)
         } else {
-            releaseTail()
+            releaseTail(notifySession)
         }
     }
 
-    private fun releaseTail() {
+    private fun releaseTail(notifySession: Boolean = true) {
         tailPlan = null
+        pendingTailCleanup = false
         pendingCrossfadeDurationMs = 0L
         val wasPlaying = tailPlaying
         tailPlaying = false
-        val tailPlayer = tail ?: return
-        if (wasPlaying || tailPlayer.playbackState != Player.STATE_IDLE) {
+        val tailPlayer = tail
+        if (tailPlayer != null && (wasPlaying || tailPlayer.playbackState != Player.STATE_IDLE)) {
             tailPlayer.volume = 0f
             lastTailVolume = 0f
             tailPlayer.stopAndClear()
         }
+        if (wasPlaying && notifySession) {
+            notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        }
     }
 
-    private fun destroyTail() {
+    private fun destroyTail(notifySession: Boolean = true) {
         tailPlan = null
+        pendingTailCleanup = false
         pendingCrossfadeDurationMs = 0L
+        val wasPlaying = tailPlaying
         tailPlaying = false
         lastTailVolume = -1f
         tail?.removeListener(tailListener)
         tail?.release()
         tail = null
+        if (wasPlaying && notifySession && !released) {
+            notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        }
     }
 
     private data class PreparedTail(val mediaId: String, val mediaIndex: Int, val plan: CrossfadePlan)
@@ -1002,7 +1197,7 @@ class PlaybackFadeEngine internal constructor(
         internal const val RAMP_TICK_MS = 16L
         internal const val SCHEDULE_NEAR_TICK_MS = 40L
         internal const val SCHEDULE_FAR_TICK_MS = 1_000L
-        internal const val RESYNC_THRESHOLD_MS = 120L
+        internal const val MAX_START_DRIFT_MS = 250L
         internal const val TAIL_POSITION_TOLERANCE_MS = 250L
         internal const val PLAN_DRIFT_TOLERANCE_MS = 150L
 
