@@ -117,7 +117,13 @@
     <string name="settings_performance_ui_basic">基本</string>
     <string name="settings_performance_ui_blur_effect_desc">工具栏的模糊效果，可能导致性能问题。</string>
     <string name="settings_performance_ui_blur_effect_title">工具栏模糊</string>
-    <string name="settings_performance_lyric_style_font_weight_desc">设置后需要重启应用生效。</string>
+    <string name="settings_performance_lyric_font">歌词字体</string>
+    <string name="settings_performance_lyric_arabic_font">阿拉伯文字体</string>
+    <string name="settings_performance_lyric_font_system">系统</string>
+    <string name="settings_performance_lyric_font_choose">选择文件…</string>
+    <string name="settings_performance_lyric_font_desc">从设备中选择 .ttf、.otf 或 .ttc 文件作为歌词字体。歌词字体缺少阿拉伯字母时，阿拉伯文将使用阿拉伯文字体显示。</string>
+    <string name="settings_performance_lyric_arabic_font_unsupported">阿拉伯文字体设置需要 Android 10 或更高版本。</string>
+    <string name="settings_performance_lyric_font_invalid">该文件不是可用的字体。</string>
     <string name="playlist_shuffle_desc">当前正处于随机播放模式。</string>
     <string name="page_library_playlists_music_total">%d 首歌曲</string>
     <string name="settings_performance_ui_nowplaying_background_effect">背景动态效果</string>

@@ -105,6 +105,7 @@ import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MainViewModelObject
 import yos.music.player.data.objects.MediaViewModelObject
+import yos.music.player.ui.theme.LyricFonts
 import yos.music.player.ui.widgets.basic.YosWrapper
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -976,9 +977,15 @@ fun LazyItemScope.LyricItem(
                                         }
                                     }
 
+                                    val hasArabic = remember(mainLyric) {
+                                        mainLyric.any { LyricFonts.containsArabic(it.second) }
+                                    }
+                                    val lineBaseStyle =
+                                        if (hasArabic) MainTextStyle else mainTextStyleNoArabicState.value
+
                                     Line(
                                         lines = mainLyric,
-                                        style = if (otherSide) MainTextStyle.copy(textAlign = TextAlign.End) else MainTextStyle,
+                                        style = if (otherSide) lineBaseStyle.copy(textAlign = TextAlign.End) else lineBaseStyle,
                                         measurer = measurer,
                                         modifier = Modifier
                                             .graphicsLayer {
@@ -1038,9 +1045,9 @@ fun LazyItemScope.LyricItem(
                                         // depends on liveTime is computed while drawing, so the
                                         // cache isn't rebuilt on every clock tick.
 
-                                        val charStyle = if (otherSide) MainTextStyle.copy(
+                                        val charStyle = if (otherSide) lineBaseStyle.copy(
                                             textAlign = TextAlign.End
-                                        ) else MainTextStyle
+                                        ) else lineBaseStyle
                                         val totalLength = mainLyric.sumOf { it.second.length }
 
                                         var sum = 0
@@ -1163,6 +1170,10 @@ fun LazyItemScope.LyricItem(
                                                 text = it,
                                                 fontSize = subTextSize.sp,
                                                 color = subTextBasicColor,
+                                                fontFamily = LyricFonts.family(
+                                                    FontWeight.Normal,
+                                                    includeArabicFallback = LyricFonts.containsArabic(it)
+                                                ),
                                                 fontWeight = FontWeight.Normal,
                                                 modifier = Modifier
                                                     .graphicsLayer {
@@ -1267,11 +1278,9 @@ fun CountdownAnimation(progress: () -> Float, colorLambda: () -> Color) {
 }
 
 
-val MainTextStyle = TextStyle(
-    fontSize = 30.5.sp,
-    lineHeight = 40.5.sp,
-    fontWeight =
-    when (SettingsLibrary.LyricFontWeight) {
+// Rebuilt when the font, weight or line-balance setting changes, so those apply without a restart.
+private fun buildMainTextStyle(includeArabicFallback: Boolean): TextStyle {
+    val weight = when (SettingsLibrary.LyricFontWeight) {
         "Thin" -> FontWeight.Thin
         "ExtraLight" -> FontWeight.ExtraLight
         "Light" -> FontWeight.Light
@@ -1282,18 +1291,30 @@ val MainTextStyle = TextStyle(
         "ExtraBold" -> FontWeight.ExtraBold
         "Black" -> FontWeight.Black
         else -> FontWeight.ExtraBold
-    },
-    letterSpacing = 0.05.sp,
-    lineHeightStyle = LineHeightStyle(
-        alignment = LineHeightStyle.Alignment.Center,
-        trim = LineHeightStyle.Trim.None
-    ),
-    lineBreak = LineBreak(
-        strategy = if (SettingsLibrary.LyricLineBalance) LineBreak.Strategy.Balanced else LineBreak.Strategy.Simple,
-        LineBreak.Strictness.Default,
-        LineBreak.WordBreak.Default
+    }
+    return TextStyle(
+        fontSize = 30.5.sp,
+        lineHeight = 40.5.sp,
+        fontFamily = LyricFonts.family(weight, includeArabicFallback),
+        fontWeight = weight,
+        letterSpacing = 0.05.sp,
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None
+        ),
+        lineBreak = LineBreak(
+            strategy = if (SettingsLibrary.LyricLineBalance) LineBreak.Strategy.Balanced else LineBreak.Strategy.Simple,
+            LineBreak.Strictness.Default,
+            LineBreak.WordBreak.Default
+        )
     )
-)
+}
+
+private val mainTextStyleState = derivedStateOf { buildMainTextStyle(includeArabicFallback = true) }
+private val mainTextStyleNoArabicState = derivedStateOf { buildMainTextStyle(includeArabicFallback = false) }
+
+val MainTextStyle: TextStyle
+    get() = mainTextStyleState.value
 
 private class DrawChar(
     val layout: TextLayoutResult,

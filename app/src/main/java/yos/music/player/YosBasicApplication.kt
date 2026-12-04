@@ -22,6 +22,7 @@ import yos.music.player.data.libraries.PlayListLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.YosStringWrapper
+import yos.music.player.ui.theme.LyricFonts
 import kotlin.system.exitProcess
 
 object AppGson {
@@ -98,6 +99,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
 
         super.onCreate()
 
+        LyricFonts.init(this)
         prewarmLibraries()
     }
 
