@@ -9,7 +9,7 @@ data class YourMixState(
     val songs: List<YosMediaItem> = emptyList(),
     val builtWithLoadedHistory: Boolean = false,
     val builtWithHistoryEnabled: Boolean = false,
-    val builtUsingStats: Boolean = false,
+    val builtStatsResetVersion: Int = 0,
     val builtUsingRecent: Boolean = false,
     val playedFromMix: Boolean = false,
 )

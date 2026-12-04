@@ -129,20 +129,20 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
 
     val historyLoaded = ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value
     val historyEnabled = SettingsLibrary.ListenHistory
-    val statsEmpty = ListenStatsManager.statsEvents.value.isEmpty()
+    val statsResetVersion = ListenStatsManager.statsResetVersion.intValue
     val recentEmpty = ListenHistoryManager.recentlyPlayedSongs.value.isEmpty()
 
     val hasCachedMix = visibleMix.isNotEmpty()
     val historyInvalidated = hasCachedMix && (
         mixState.builtWithHistoryEnabled != historyEnabled ||
-            (mixState.builtUsingStats && statsEmpty) ||
+            (historyEnabled && mixState.builtStatsResetVersion != statsResetVersion) ||
             (mixState.builtUsingRecent && recentEmpty)
         )
     val lateHistoryLoad = hasCachedMix && !mixState.builtWithLoadedHistory && historyLoaded && !mixState.playedFromMix
     val needsBuild = !hasCachedMix || historyInvalidated || lateHistoryLoad
 
     YosWrapper {
-        LaunchedEffect(needsBuild, historyEnabled, historyInvalidated) {
+        LaunchedEffect(needsBuild, historyEnabled, historyInvalidated, statsResetVersion) {
             if (!needsBuild) return@LaunchedEffect
             val isLateLoadOnly = hasCachedMix && !historyInvalidated
             // Building before saved history loads would hand a returning user the new-user mix.
@@ -162,6 +162,7 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
             val enabledNow = SettingsLibrary.ListenHistory
             val loadedAfterWait = !enabledNow ||
                 (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
+            val resetVersionNow = ListenStatsManager.statsResetVersion.intValue
             val playEvents = if (enabledNow) ListenStatsManager.statsEvents.value else emptyList()
             val recentlyPlayed = if (enabledNow) ListenHistoryManager.recentlyPlayedSongs.value else emptyList()
             val onScreenRecent = if (enabledNow) {
@@ -202,7 +203,7 @@ fun YourMixCard(imageViewModel: ImageViewModel) {
                 songs = built,
                 builtWithLoadedHistory = loadedAfterWait,
                 builtWithHistoryEnabled = enabledNow,
-                builtUsingStats = enabledNow && playEvents.isNotEmpty(),
+                builtStatsResetVersion = resetVersionNow,
                 builtUsingRecent = enabledNow && recentlyPlayed.isNotEmpty(),
                 playedFromMix = false,
             )

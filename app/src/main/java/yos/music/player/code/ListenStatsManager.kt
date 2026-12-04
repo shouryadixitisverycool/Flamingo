@@ -23,6 +23,8 @@ object ListenStatsManager
     val statsEvents = mutableStateOf<List<ListenStatsEvent>>(emptyList())
     val liveSessionEvents = mutableStateOf<List<ListenStatsEvent>>(emptyList())
     val statsCacheVersion = mutableIntStateOf(0)
+    /** Bumped on explicit bulk changes (clear or import), not normal plays. */
+    val statsResetVersion = mutableIntStateOf(0)
 
     private val gson by lazy { GsonBuilder().create() }
 
@@ -114,6 +116,7 @@ object ListenStatsManager
     {
         statsEvents.value = emptyList()
         liveSessionEvents.value = emptyList()
+        statsResetVersion.intValue++
         invalidateStatsCache()
         // Through the same writer as every other events write, so a write queued
         // before the clear can't restore the old list.
@@ -148,6 +151,7 @@ object ListenStatsManager
 
         val sortedEvents = resultingEvents.sortedBy { it.timestampMs }
         statsEvents.value = sortedEvents
+        statsResetVersion.intValue++
         invalidateStatsCache()
         persistEventsAsync(sortedEvents)
         return importedEvents.size
