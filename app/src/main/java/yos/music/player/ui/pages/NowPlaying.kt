@@ -142,6 +142,7 @@ import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavController
 import com.blankj.utilcode.util.TimeUtils
+import com.google.accompanist.insets.LocalWindowInsets
 import com.google.accompanist.insets.navigationBarsHeight
 import com.google.accompanist.insets.navigationBarsPadding
 import com.google.accompanist.insets.statusBarsHeight
@@ -483,7 +484,11 @@ fun NowPlaying(
                         Album(
                             modifier = Modifier,
                             music = { thisMusicPlaying.value },
-                            animatedAlbumCoverActive = animatedAlbumCoverActive,
+                            // The cover stays on screen on every page here.
+                            animatedAlbumCoverActive = {
+                                showNowPlaying() &&
+                                    lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+                            },
                             isPlaying = isPlayingStatusLambda
                         )
                     },
@@ -502,13 +507,15 @@ fun NowPlaying(
                             lineTransliterations = { lyricLineTransliterations },
                             lineSubtitles = { lyricLineSubtitles },
                             isTtmlLyrics = { isTtmlLyrics.value },
-                            // The controls never cover this pane, so the lyrics use its
-                            // full height and fade out at both edges.
+                            // Nothing overlays this pane, so YosLyricView takes its full
+                            // height. fadeBottomEdge picks the mask.
                             weightLambda = { false },
                             translationLambda = { translation.value },
+                            // The pane is only composed while lyrics are shown or fading
+                            // out, so there's no page check here: the clock keeps running
+                            // through the fade-out.
                             liveTimeActiveLambda = {
-                                nowPageLambda() == Lyric &&
-                                    isSheetVisible() &&
+                                isSheetVisible() &&
                                     lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
                             },
                             onBackClick = {},
@@ -789,20 +796,31 @@ fun NowPlaying(
     }
 
 /**
- * True for landscape windows of at least 840x480dp: tablets and unfolded foldables. A phone
- * turned sideways is under 480dp tall, so it keeps the phone layout.
+ * True for landscape windows at least 840dp wide and tall enough for [LargeLandscapeNowPlaying]
+ * to fit its smallest cover above the controls: tablets and unfolded foldables. Phones turned
+ * sideways are far shorter and keep the phone layout.
  */
 @Composable
 @ReadOnlyComposable
 private fun isLargeLandscape(): Boolean {
     val configuration = LocalConfiguration.current
+    // screenHeightDp already excludes the status and navigation bars.
+    val minHeight = LargeLandscapeTopPadding + LargeLandscapeControlsHeight +
+        AlbumExtraHeight + LargeLandscapeMinArtworkWidth
     return configuration.screenWidthDp > configuration.screenHeightDp &&
         configuration.screenWidthDp >= 840 &&
-        configuration.screenHeightDp >= 480
+        configuration.screenHeightDp >= minHeight.value
 }
 
-// Height the large-landscape column needs below the cover for the title row and controls.
-private val LargeLandscapeControlsHeight = 360.dp
+private val LargeLandscapeTopPadding = 22.dp
+
+// Height the large-landscape column needs below the cover for the title row and controls,
+// not counting the navigation bar.
+private val LargeLandscapeControlsHeight = 336.dp
+
+// PlayerControl's transport row is 266.5dp wide inside 25dp of padding on each side.
+private val LargeLandscapeMinColumnWidth = 320.dp
+private val LargeLandscapeMinArtworkWidth = 160.dp
 
 // Album() pads its cover 20dp above, 33dp + 7dp below and 22dp on each side, so a cover as
 // wide as the column needs a box this much taller than the column is wide.
@@ -830,12 +848,19 @@ private fun LargeLandscapeNowPlaying(
     Modifier
         .fillMaxSize()
         .statusBarsPadding()
-        .padding(top = 22.dp)
+        .padding(top = LargeLandscapeTopPadding)
 ) {
-    val columnWidth = min(
-        maxWidth * 0.4f,
-        maxHeight - LargeLandscapeControlsHeight - AlbumExtraHeight
-    ).coerceAtLeast(240.dp)
+    val navigationBarHeight = with(LocalDensity.current) {
+        LocalWindowInsets.current.navigationBars.bottom.toDp()
+    }
+    // Widest cover that leaves room for the title row and controls below it.
+    val artworkBudget =
+        maxHeight - navigationBarHeight - LargeLandscapeControlsHeight - AlbumExtraHeight
+    val columnWidth = min(maxWidth * 0.4f, artworkBudget)
+        .coerceAtLeast(LargeLandscapeMinColumnWidth)
+    // On shorter windows the cover shrinks inside the column so the controls keep their width.
+    val artworkWidth = min(columnWidth, artworkBudget)
+        .coerceAtLeast(LargeLandscapeMinArtworkWidth)
     val centredStart = (maxWidth - columnWidth) / 2
     val sideStart = ((maxWidth / 2 - columnWidth) / 2).coerceAtLeast(32.dp)
     val paneStart = sideStart + columnWidth + 48.dp
@@ -859,8 +884,9 @@ private fun LargeLandscapeNowPlaying(
     ) {
         Column(
             Modifier
-                .fillMaxWidth()
-                .height(columnWidth + AlbumExtraHeight)
+                .align(Alignment.CenterHorizontally)
+                .width(artworkWidth)
+                .height(artworkWidth + AlbumExtraHeight)
         ) {
             artwork()
         }
@@ -879,6 +905,8 @@ private fun LargeLandscapeNowPlaying(
             .fillMaxHeight()
             .navigationBarsPadding()
     ) {
+        // Unlike the phone layout, the lyrics leave composition when hidden: an invisible
+        // lyric view here would sit over the centred column and take its taps.
         AnimatedVisibility(
             visible = nowPage() == Lyric,
             enter = fadeIn(tween(AnimDurationMillis)),
