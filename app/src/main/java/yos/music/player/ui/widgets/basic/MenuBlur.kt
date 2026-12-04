@@ -1,9 +1,9 @@
 package yos.music.player.ui.widgets.basic
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.BlendMode
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -18,12 +18,18 @@ import android.view.Window
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import yos.music.player.code.utils.others.BitmapResolver
+import java.util.concurrent.Executors
+
+private val menuBlurExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "MenuBlurWorker").apply { isDaemon = true }
+}
 
 @Composable
 internal fun MenuBlurBackground(
@@ -31,7 +37,7 @@ internal fun MenuBlurBackground(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val window = context.findActivity()?.window
+    val window = remember(context) { context.findActivity()?.window }
 
     AndroidView(
         modifier = modifier,
@@ -62,17 +68,33 @@ private class MenuBlurView(
     private val backgroundWindow: Window?,
     private val fallbackColor: Int,
 ) : View(context) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundLocation = IntArray(2)
     private val viewLocation = IntArray(2)
+    private val drawDestRect = Rect()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val overlayColor = AndroidColor.argb(
+        0x70,
+        AndroidColor.red(fallbackColor),
+        AndroidColor.green(fallbackColor),
+        AndroidColor.blue(fallbackColor),
+    )
     private var snapshot: Bitmap? = null
+    private var snapshotAlpha: Int = 255
+    private var fadeAnimator: ValueAnimator? = null
+    private val captureRunnable = Runnable { captureBackground() }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        post(::captureBackground)
+        // Wait for the popup entrance spring to settle before triggering PixelCopy
+        // so the GPU framebuffer readback never stalls the open animation.
+        postDelayed(captureRunnable, 120L)
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(captureRunnable)
+        fadeAnimator?.cancel()
+        fadeAnimator = null
         snapshot?.recycle()
         snapshot = null
         super.onDetachedFromWindow()
@@ -85,20 +107,25 @@ private class MenuBlurView(
             return
         }
 
+        if (snapshotAlpha < 255) {
+            canvas.drawColor(fallbackColor)
+        }
+        drawDestRect.set(0, 0, width, height)
+        bitmapPaint.alpha = snapshotAlpha
         canvas.drawBitmap(
             bitmap,
             null,
-            Rect(0, 0, width, height),
+            drawDestRect,
             bitmapPaint,
         )
+        val blendedOverlayAlpha = (0x70 * snapshotAlpha) / 255
         canvas.drawColor(
             AndroidColor.argb(
-                0x70,
-                AndroidColor.red(fallbackColor),
-                AndroidColor.green(fallbackColor),
-                AndroidColor.blue(fallbackColor),
-            ),
-            BlendMode.SRC_OVER,
+                blendedOverlayAlpha,
+                AndroidColor.red(overlayColor),
+                AndroidColor.green(overlayColor),
+                AndroidColor.blue(overlayColor),
+            )
         )
     }
 
@@ -116,8 +143,8 @@ private class MenuBlurView(
             viewLocation[1] - backgroundLocation[1] + height,
         )
         val bitmap = Bitmap.createBitmap(
-            (width / 4).coerceAtLeast(1),
-            (height / 4).coerceAtLeast(1),
+            (width / 8).coerceAtLeast(1),
+            (height / 8).coerceAtLeast(1),
             Bitmap.Config.ARGB_8888,
         )
         PixelCopy.request(window, sourceRect, bitmap, { result ->
@@ -125,20 +152,29 @@ private class MenuBlurView(
                 bitmap.recycle()
                 return@request
             }
-            Thread {
-                val blurred = BitmapResolver.blurBitmap(bitmap, 25)
+            menuBlurExecutor.execute {
+                val blurred = BitmapResolver.blurBitmap(bitmap, 12)
                 bitmap.recycle()
-                post {
+                mainHandler.post {
                     if (isAttachedToWindow) {
+                        fadeAnimator?.cancel()
                         snapshot?.recycle()
                         snapshot = blurred
-                        invalidate()
+                        snapshotAlpha = 0
+                        fadeAnimator = ValueAnimator.ofInt(0, 255).apply {
+                            duration = 80L
+                            addUpdateListener { anim ->
+                                snapshotAlpha = anim.animatedValue as Int
+                                invalidate()
+                            }
+                            start()
+                        }
                     } else {
                         blurred.recycle()
                     }
                 }
-            }.start()
-        }, Handler(Looper.getMainLooper()))
+            }
+        }, mainHandler)
     }
 }
 

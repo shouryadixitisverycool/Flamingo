@@ -6,8 +6,12 @@ import yos.music.player.data.libraries.SettingsLibrary.NowplayingBackgroundEffec
 
 @Stable
 object BitmapResolver {
-    fun bitmapCompress(bitmap: Bitmap, lowQuality: Boolean = false): Bitmap {
-        val px = if (lowQuality) 4 else (if (NowplayingBackgroundEffect) 96 else 32)
+    fun bitmapCompress(
+        bitmap: Bitmap,
+        lowQuality: Boolean = false,
+        targetPx: Int? = null,
+    ): Bitmap {
+        val px = targetPx ?: if (lowQuality) 4 else (if (NowplayingBackgroundEffect) 96 else 32)
         val originalWidth = bitmap.width
         val originalHeight = bitmap.height
         var compressedBitmap = bitmap
@@ -18,9 +22,7 @@ object BitmapResolver {
         val squareBitmap = Bitmap.createBitmap(bitmap, xOffset, yOffset, size, size)
 
         if (size > px) {
-            val scaleFactor = size / px
-            val scaledSize = size / scaleFactor
-            compressedBitmap = Bitmap.createScaledBitmap(squareBitmap, scaledSize, scaledSize, true)
+            compressedBitmap = Bitmap.createScaledBitmap(squareBitmap, px, px, true)
         }
 
         val config = Bitmap.Config.RGB_565

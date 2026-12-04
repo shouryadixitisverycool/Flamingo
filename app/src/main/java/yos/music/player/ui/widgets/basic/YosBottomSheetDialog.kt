@@ -112,7 +112,7 @@ internal fun <T> SheetAnimatedContent(
                 EnterTransition.None togetherWith ExitTransition.None using
                     SizeTransform(clip = false)
             } else {
-                val durationMillis = 280
+                val durationMillis = 140
                 val enterOffset: (Int) -> Int = {
                     val distance = (it * 0.18f).toInt().coerceAtLeast(56)
                     if (navigationDirection == SheetNavigationBackward) -distance else distance
@@ -130,7 +130,7 @@ internal fun <T> SheetAnimatedContent(
                     initialOffsetX = enterOffset,
                 ) + fadeIn(
                     animationSpec = tween(
-                        durationMillis = durationMillis - 80,
+                        durationMillis = durationMillis - 40,
                         easing = FastOutSlowInEasing,
                     ),
                 )) togetherWith
@@ -142,7 +142,7 @@ internal fun <T> SheetAnimatedContent(
                         targetOffsetX = exitOffset,
                     ) + fadeOut(
                         animationSpec = tween(
-                            durationMillis = durationMillis - 120,
+                            durationMillis = durationMillis - 50,
                             easing = FastOutSlowInEasing,
                         ),
                     )) using
@@ -201,7 +201,8 @@ internal fun YosBottomSheetDialog(
         }
     }
 
-    val shape = YosRoundedCornerShape(cornerRadius())
+    val resolvedCorner = cornerRadius()
+    val shape = remember(resolvedCorner) { YosRoundedCornerShape(resolvedCorner) }
     val backgroundColor = Color.White withNight Color.Black
 
     ModalBottomSheet(

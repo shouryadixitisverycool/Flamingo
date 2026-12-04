@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import androidx.compose.runtime.Stable
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import yos.music.player.data.objects.MediaViewModelObject.isPlaying
@@ -11,7 +12,7 @@ import yos.music.player.data.objects.MediaViewModelObject.isPlaying
 @Stable
 object FadeExo {
     private var fadeVolumeAnimator: ValueAnimator? = null
-    private var fadeAnimationDuration: Long = 200L
+    private var fadeAnimationDuration: Long = 90L
     var targetStatus: Int = 0
 
     private fun fadeVolume(
@@ -106,6 +107,9 @@ object FadeExo {
     fun MediaController.fadePlay() {
         setPlaying(1)
         val currentVolume = this.volume
+        if (this.playbackState == Player.STATE_IDLE) {
+            this.prepare()
+        }
         this.play()
         fadeVolume(this, currentVolume, 1f, fadeAnimationDuration, 1)
     }
@@ -121,6 +125,9 @@ object FadeExo {
     fun ExoPlayer.fadePlay() {
         setPlaying(1)
         val currentVolume = this.volume
+        if (this.playbackState == Player.STATE_IDLE) {
+            this.prepare()
+        }
         this.play()
         fadeVolume(this, currentVolume, 1f, fadeAnimationDuration, 1)
     }

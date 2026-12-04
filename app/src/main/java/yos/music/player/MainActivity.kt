@@ -22,21 +22,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +76,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -89,19 +92,21 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.google.accompanist.insets.ProvideWindowInsets
 import com.google.accompanist.insets.navigationBarsHeight
-import com.google.accompanist.navigation.animation.AnimatedNavHost
 import com.google.accompanist.systemuicontroller.rememberSystemUiController
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -215,11 +220,13 @@ class MainActivity : BaseActivity() {
                         }
                         // 逻辑初始化区域
                         val navController = rememberNavController()
-                        val navSpec = spring(
-                            stiffness = 400f,
-                            dampingRatio = 1f,
-                            visibilityThreshold = 0.001f
-                        )
+                        val navSpec = remember {
+                            spring(
+                                stiffness = 1400f,
+                                dampingRatio = 0.94f,
+                                visibilityThreshold = 2f
+                            )
+                        }
                         // val scaffoldState = rememberBottomSheetScaffoldState()
                         val route = rememberSaveable(key = "MainActivity_route") {
                             mutableStateOf(UI.HomePage)
@@ -371,66 +378,54 @@ class MainActivity : BaseActivity() {
                                     }
 
                                     YosWrapper {
-                                        val animateSpeed = 340
-                                        val animationSpec: FiniteAnimationSpec<IntSize> =
+                                        val slideAnimationSpec: FiniteAnimationSpec<IntOffset> = remember {
                                             tween(
-                                                durationMillis = animateSpeed,
-                                                easing = EaseOutQuart
+                                                durationMillis = 160,
+                                                easing = FastOutSlowInEasing
                                             )
-                                        val fadeAnimationSpec: FiniteAnimationSpec<Float> =
-                                            tween(
-                                                durationMillis = animateSpeed - 160,
-                                                easing = EaseOutQuart
-                                            )
-                                        AnimatedNavHost(
-                                            modifier = Modifier.then(
-                                                if (SettingsLibrary.BarBlurEffect && !showNowPlaying.value) {
-                                                    Modifier.haze(state = hazeState)
-                                                } else {
-                                                    //println("haze 父控件效果关闭")
-                                                    Modifier
-                                                }
-                                            ),
+                                        }
+                                        NavHost(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (SettingsLibrary.BarBlurEffect && !showNowPlaying.value) {
+                                                        Modifier.haze(state = hazeState)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                ),
                                             navController = navController,
                                             startDestination = UI.HomePage,
                                             enterTransition = {
-                                                fadeIn(animationSpec = fadeAnimationSpec) + expandHorizontally(
-                                                    animationSpec = animationSpec,
-                                                    clip = false,
-                                                    expandFrom = Alignment.Start
-                                                ) {
-                                                    -it / 2
+                                                slideInHorizontally(
+                                                    animationSpec = slideAnimationSpec
+                                                ) { fullWidth ->
+                                                    fullWidth
                                                 }
                                             },
                                             exitTransition = {
-                                                fadeOut(animationSpec = fadeAnimationSpec) + shrinkHorizontally(
-                                                    animationSpec = animationSpec,
-                                                    clip = false,
-                                                    shrinkTowards = Alignment.End
-                                                ) {
-                                                    it / 2
+                                                slideOutHorizontally(
+                                                    animationSpec = slideAnimationSpec
+                                                ) { fullWidth ->
+                                                    -fullWidth / 4
                                                 }
                                             },
                                             popEnterTransition = {
-                                                fadeIn(animationSpec = fadeAnimationSpec) + expandHorizontally(
-                                                    animationSpec = animationSpec,
-                                                    clip = false,
-                                                    expandFrom = Alignment.End
-                                                ) {
-                                                    it / 2
+                                                slideInHorizontally(
+                                                    animationSpec = slideAnimationSpec
+                                                ) { fullWidth ->
+                                                    -fullWidth / 4
                                                 }
                                             },
                                             popExitTransition = {
-                                                fadeOut(animationSpec = fadeAnimationSpec) + shrinkHorizontally(
-                                                    animationSpec = animationSpec,
-                                                    clip = false,
-                                                    shrinkTowards = Alignment.Start
-                                                ) {
-                                                    -it / 2
+                                                slideOutHorizontally(
+                                                    animationSpec = slideAnimationSpec
+                                                ) { fullWidth ->
+                                                    fullWidth
                                                 }
                                             }) {
 
-                                            composable(UI.HomePage) {
+                                            opaqueComposable(UI.HomePage) {
                                                 HomeNav(
                                                     navController,
                                                     pagerState,
@@ -439,90 +434,90 @@ class MainActivity : BaseActivity() {
                                                     nowLabel.value = it
                                                 }
                                             }
-                                            composable(UI.Library) {
+                                            opaqueComposable(UI.Library) {
                                                 Library(
                                                     navController
                                                 )
                                             }
 
-                                            composable(UI.PlayLists) {
+                                            opaqueComposable(UI.PlayLists) {
                                                 PlayLists(navController)
                                             }
-                                            composable(UI.NormalMusic) {
+                                            opaqueComposable(UI.NormalMusic) {
                                                 NormalMusic(navController)
                                             }
-                                            composable(UI.LocalAlbums) {
+                                            opaqueComposable(UI.LocalAlbums) {
                                                 LocalAlbums(
                                                     navController,
-                                                    this@composable
+                                                    this@opaqueComposable
                                                 )
                                             }
-                                            composable(UI.LocalArtists) {
+                                            opaqueComposable(UI.LocalArtists) {
                                                 LocalArtists(navController)
                                             }
-                                            composable(UI.ArtistInfo) {
+                                            opaqueComposable(UI.ArtistInfo) {
                                                 ArtistInfo(navController = navController)
                                             }
-                                            composable(UI.ArtistSongs) {
+                                            opaqueComposable(UI.ArtistSongs) {
                                                 ArtistSongs(navController)
                                             }
 
-                                            composable(UI.AlbumInfo) {
+                                            opaqueComposable(UI.AlbumInfo) {
                                                 AlbumInfo(
                                                     navController = navController,
-                                                    animatedContentScope = this@composable,
+                                                    animatedContentScope = this@opaqueComposable,
                                                 )
                                             }
 
-                                            composable(UI.StatsArtists) {
+                                            opaqueComposable(UI.StatsArtists) {
                                                 StatsArtists(navController)
                                             }
-                                            composable(UI.StatsAlbums) {
+                                            opaqueComposable(UI.StatsAlbums) {
                                                 StatsAlbums(navController)
                                             }
-                                            composable(UI.StatsTracks) {
+                                            opaqueComposable(UI.StatsTracks) {
                                                 StatsTracks(navController)
                                             }
 
-                                            composable(UI.Settings.Main) {
+                                            opaqueComposable(UI.Settings.Main) {
                                                 Settings(
                                                     navController
                                                 )
                                             }
-                                            composable(UI.Settings.LibraryOverview) {
+                                            opaqueComposable(UI.Settings.LibraryOverview) {
                                                 LibraryOverview(navController)
                                             }
-                                            composable(UI.Settings.ArtistSplit) {
+                                            opaqueComposable(UI.Settings.ArtistSplit) {
                                                 ArtistSplitSetting(navController)
                                             }
-                                            composable(UI.Settings.LyricGetter) {
+                                            opaqueComposable(UI.Settings.LyricGetter) {
                                                 LyricGetter(navController)
                                             }
-                                            composable(ExoplayerSetting) {
+                                            opaqueComposable(ExoplayerSetting) {
                                                 ExoPlayerSettings(navController)
                                             }
-                                            composable(UI.Settings.About) {
+                                            opaqueComposable(UI.Settings.About) {
                                                 About(
                                                     navController
                                                 )
                                             }
-                                            composable(UI.Settings.MediaCodec) {
+                                            opaqueComposable(UI.Settings.MediaCodec) {
                                                 MediaCodec(navController)
                                             }
 
-                                            composable(UI.Settings.LyricSetting) {
+                                            opaqueComposable(UI.Settings.LyricSetting) {
                                                 LyricSetting(navController)
                                             }
-                                            composable(UI.Settings.UserInterfaceSetting) {
+                                            opaqueComposable(UI.Settings.UserInterfaceSetting) {
                                                 UserInterfaceSetting(navController)
                                             }
-                                            composable(UI.Settings.AnimatedAlbumCoversSetting) {
+                                            opaqueComposable(UI.Settings.AnimatedAlbumCoversSetting) {
                                                 AnimatedAlbumCoversSetting(navController)
                                             }
-                                            composable(UI.Settings.AnimatedAlbumCoverBlacklist) {
+                                            opaqueComposable(UI.Settings.AnimatedAlbumCoverBlacklist) {
                                                 AnimatedAlbumCoverBlacklistSetting(navController)
                                             }
-                                            composable(UI.Settings.NotificationSetting) {
+                                            opaqueComposable(UI.Settings.NotificationSetting) {
                                                 NotificationSetting(navController)
                                             }
                                         }
@@ -622,7 +617,7 @@ class MainActivity : BaseActivity() {
                                                     context.getString(R.string.page_stats_title)
                                                 if (route.value == UI.HomePage) {
                                                     scope.launch {
-                                                        pagerState.animateScrollToPage(
+                                                        pagerState.scrollToPage(
                                                             when (it) {
                                                                 home -> 0
                                                                 library -> 1
@@ -732,39 +727,28 @@ class MainActivity : BaseActivity() {
 
                                     Surface(
                                         modifier = Modifier.graphicsLayer {
+                                            val currentProgress = yosBottomSheetConfig.progress
                                             translationY =
-                                                ((parentHeight.intValue - miniPlayerHeightPx) * (1 - yosBottomSheetConfig.progress))
+                                                ((parentHeight.intValue - miniPlayerHeightPx) * (1 - currentProgress))
 
                                             if (yosBottomSheetConfig.barShowCorner) {
+                                                val barHeight =
+                                                    miniPlayerHeightPx + (parentHeight.intValue - miniPlayerHeightPx) * currentProgress
                                                 shape = YosRoundedCornerShape(
                                                     roundSize = yosBottomSheetConfig.barShapeValue.dp,
                                                     mSize = Size(
                                                         width = size.width,
-                                                        height = (miniPlayerHeightPx + (parentHeight.intValue - miniPlayerHeightPx) * yosBottomSheetConfig.progress)
+                                                        height = barHeight
                                                     )
                                                 )
+                                                clip = true
                                                 shadowElevation = miniPlayerShadow
                                                 spotShadowColor = Color.Black.copy(alpha = 0.2f)
+                                            } else {
+                                                clip = false
+                                                shadowElevation = 0f
                                             }
                                         }
-                                            .graphicsLayer {
-                                                //translationY = ((parentHeight.intValue - miniPlayerHeightPx) * (1 - yosBottomSheetConfig.progress))
-
-                                                if (yosBottomSheetConfig.barShowCorner) {
-                                                    compositingStrategy = CompositingStrategy.Offscreen
-                                                    clip = true
-                                                    shape = YosRoundedCornerShape(
-                                                        roundSize = yosBottomSheetConfig.barShapeValue.dp,
-                                                        mSize = Size(
-                                                            width = size.width,
-                                                            height = (miniPlayerHeightPx + (parentHeight.intValue - miniPlayerHeightPx) * yosBottomSheetConfig.progress)
-                                                        )
-                                                    )
-                                                } else {
-                                                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                                                    clip = false
-                                                }
-                                            }
                                             .draggable(
                                                 reverseDirection = true,
                                                 orientation = Orientation.Vertical,
@@ -775,15 +759,16 @@ class MainActivity : BaseActivity() {
                                                         parentHeight.intValue.toFloat()
                                                     )
                                                     scope.launch {
-                                                        //println("速度：$velocity 高度：${miniPlayerHeight + (parentHeightDp - miniPlayerHeight) * progress}")
                                                         if (velocity < 0f) {
                                                             offsetY.animateTo(
                                                                 0f,
+                                                                animationSpec = navSpec,
                                                                 initialVelocity = velocity
                                                             )
                                                         } else {
                                                             offsetY.animateTo(
                                                                 parentHeight.intValue.toFloat(),
+                                                                animationSpec = navSpec,
                                                                 initialVelocity = velocity
                                                             )
                                                         }
@@ -870,37 +855,83 @@ class MainActivity : BaseActivity() {
                                             miniPlayerHorizontalActionDirection.intValue = 0
                                         }
 
-                                        // NowPlaying
+                                        val nowPlayingWarmed = remember("MainActivity_nowPlayingWarmed") {
+                                            mutableStateOf(false)
+                                        }
+                                        val nowPlayingDrawnOnce = remember("MainActivity_nowPlayingDrawnOnce") {
+                                            BooleanArray(1)
+                                        }
+                                        val hasMiniPlayerTrack = miniPlayerTrack != null
+                                        LaunchedEffect(hasMiniPlayerTrack) {
+                                            if (hasMiniPlayerTrack && !nowPlayingWarmed.value) {
+                                                kotlinx.coroutines.delay(650L)
+                                                nowPlayingWarmed.value = true
+                                            }
+                                        }
+                                        val shouldComposeNowPlaying = remember("MainActivity_shouldComposeNowPlaying") {
+                                            derivedStateOf { nowPlayingWarmed.value || yosBottomSheetConfig.progress > 0f }
+                                        }
+                                        val showMenuState = remember("MainActivity_showMenuState") {
+                                            derivedStateOf { yosBottomSheetConfig.showMenu }
+                                        }
+                                        val isCollapsedState = remember("MainActivity_isCollapsedState") {
+                                            derivedStateOf { yosBottomSheetConfig.menuAlpha == 1f }
+                                        }
+
+                                        // NowPlaying — warm up lazily after playback starts (never during cold start),
+                                        // draw once off-screen behind the opaque MiniPlayer to record RenderNodes &
+                                        // shadow caches, then skip collapsed draws so browsing and first expand stay snappy.
                                         YosWrapper {
-                                            NowPlaying(
-                                                mainViewModel = mainViewModel,
-                                                mediaViewModel = mediaViewModel,
-                                                navController = navController,
-                                                onMinimizeNowPlaying = {
-                                                    nowPageNowPlaying.value = Album
-                                                    offsetY.animateTo(0f, animationSpec = navSpec)
-                                                },
-                                                isPlayingStatusLambda = { isPlaying.value },
-                                                isPlayingOnChanged = {
-                                                    isPlaying.value = it
-                                                },
-                                                nowPageLambda = { nowPageNowPlaying.value },
-                                                showNowPlaying = { showNowPlaying.value },
-                                                showMiniPlayer = { yosBottomSheetConfig.showMenu },
-                                                isSheetVisible = { yosBottomSheetConfig.progress > 0f }
-                                            ) {
-                                                nowPageNowPlaying.value = it
+                                            if (shouldComposeNowPlaying.value) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .drawWithContent {
+                                                            if (yosBottomSheetConfig.progress > 0f) {
+                                                                drawContent()
+                                                            } else if (!nowPlayingDrawnOnce[0]) {
+                                                                drawContent()
+                                                                nowPlayingDrawnOnce[0] = true
+                                                            }
+                                                        }
+                                                ) {
+                                                    NowPlaying(
+                                                        mainViewModel = mainViewModel,
+                                                        mediaViewModel = mediaViewModel,
+                                                        navController = navController,
+                                                        onMinimizeNowPlaying = {
+                                                            nowPageNowPlaying.value = Album
+                                                            offsetY.animateTo(0f, animationSpec = navSpec)
+                                                        },
+                                                        isPlayingStatusLambda = { isPlaying.value },
+                                                        isPlayingOnChanged = {
+                                                            isPlaying.value = it
+                                                        },
+                                                        nowPageLambda = { nowPageNowPlaying.value },
+                                                        showNowPlaying = { showNowPlaying.value },
+                                                        showMiniPlayer = { showMenuState.value },
+                                                        isSheetVisible = { yosBottomSheetConfig.progress > 0f }
+                                                    ) {
+                                                        nowPageNowPlaying.value = it
+                                                    }
+                                                }
                                             }
                                         }
 
                                         // 迷你播放状态
                                         YosWrapper {
-                                            //println("变换：菜单透明度 $menuAlpha")
-                                            if (yosBottomSheetConfig.showMenu) {
+                                            if (showMenuState.value) {
                                                 YosWrapper {
                                                     Column(
                                                         Modifier
-                                                            .fillMaxSize()
+                                                            .fillMaxWidth()
+                                                            .then(
+                                                                if (isCollapsedState.value) {
+                                                                    Modifier.height(miniPlayerHeight)
+                                                                } else {
+                                                                    Modifier.fillMaxSize()
+                                                                }
+                                                            )
                                                             .graphicsLayer {
                                                                 compositingStrategy =
                                                                     CompositingStrategy.ModulateAlpha
@@ -1401,4 +1432,19 @@ private fun BluetoothDevice.isConnected(): Boolean
         }
     }
 
+}
+
+private fun NavGraphBuilder.opaqueComposable(
+    route: String,
+    content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit
+) {
+    composable(route) { backStackEntry ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            content(backStackEntry)
+        }
+    }
 }

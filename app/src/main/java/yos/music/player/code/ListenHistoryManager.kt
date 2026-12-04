@@ -1,12 +1,10 @@
 package yos.music.player.code
 
-import android.net.Uri
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
-import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.tencent.mmkv.MMKV
-import yos.music.player.UriTypeAdapter
+import yos.music.player.AppGson
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 
@@ -19,9 +17,7 @@ object ListenHistoryManager
 
     val recentlyPlayedSongs = mutableStateOf<List<YosMediaItem>>(emptyList())
 
-    private val gson by lazy {
-        GsonBuilder().registerTypeAdapter(Uri::class.java, UriTypeAdapter()).create()
-    }
+    private val gson get() = AppGson.instance
 
     private val mmkv by lazy { MMKV.mmkvWithID(MMKV_ID) }
 
