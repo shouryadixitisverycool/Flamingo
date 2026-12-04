@@ -96,7 +96,7 @@ private fun isBluetoothAudioConnected(
     }
     return runCatching {
         bluetoothAdapter.isEnabled && audioProfiles().any { profile ->
-            bluetoothAdapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED
+            bluetoothAdapter.getProfileConnectionState(profile) == BluetoothAdapter.STATE_CONNECTED
         }
     }.getOrDefault(false)
 }
