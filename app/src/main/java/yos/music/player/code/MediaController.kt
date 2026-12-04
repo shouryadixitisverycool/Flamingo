@@ -1395,8 +1395,16 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
                 engine.transition { player.seekTo(mediaItemIndex, positionMs) }
 
-            override fun seekToDefaultPosition() =
-                engine.transition { player.seekToDefaultPosition() }
+            override fun seekToDefaultPosition() {
+                val targetIndex = player.currentMediaItemIndex
+                engine.transition {
+                    if (targetIndex in 0 until player.mediaItemCount) {
+                        player.seekToDefaultPosition(targetIndex)
+                    } else {
+                        player.seekToDefaultPosition()
+                    }
+                }
+            }
 
             override fun seekToDefaultPosition(mediaItemIndex: Int) =
                 engine.transition { player.seekToDefaultPosition(mediaItemIndex) }

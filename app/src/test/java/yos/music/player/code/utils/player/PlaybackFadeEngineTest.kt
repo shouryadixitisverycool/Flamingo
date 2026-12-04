@@ -1070,12 +1070,42 @@ class PlaybackFadeEngineTest {
         h.main.emitPlaybackState(Player.STATE_IDLE)
         h.engine.onStopOrClear()
         assertFalse(h.focus.held)
+        assertFalse(h.noisy.isMonitoring)
         assertTrue(h.engine.targetPlaying)
 
         // Later setMediaItems + prepare() without play() re-acquires audio focus cleanly.
         h.main.emitPlaybackState(Player.STATE_BUFFERING)
         assertEquals(requestsAfterPlay + 1, h.focus.requests)
         assertTrue(h.focus.held)
+        assertTrue(h.noisy.isMonitoring)
+    }
+
+    @Test
+    fun stopOrClearMidPauseFadeCancelsRampAndDoesNotResumeOnPrepare() {
+        val h = createHarness()
+        h.engine.play()
+        val requestsAfterPlay = h.focus.requests
+
+        // Start a 5s sleep-timer fade-out: targetPlaying is false while raw playWhenReady is still true.
+        h.engine.pause(durationMs = 5_000L)
+        assertFalse(h.engine.playWhenReadyForSession)
+        assertTrue(h.main.playWhenReady)
+
+        // User clears queue or stops mid-fade.
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.emitPlaybackState(Player.STATE_IDLE)
+        h.engine.onStopOrClear()
+
+        assertFalse(h.engine.playWhenReadyForSession)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.focus.held)
+        assertFalse(h.noisy.isMonitoring)
+
+        // A later prepare() without play() must not request focus or start playback.
+        h.main.emitPlaybackState(Player.STATE_BUFFERING)
+        assertEquals(requestsAfterPlay, h.focus.requests)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.engine.playWhenReadyForSession)
     }
 
     @Test

@@ -498,6 +498,7 @@ class PlaybackFadeEngine internal constructor(
                 Player.STATE_IDLE -> {
                     // End of the queue, or stop(): nothing left to fade into or resume.
                     val wasSuppressed = resumeOnFocusGain
+                    val wasFadingOut = !targetPlaying && player.playWhenReady
                     if (wasSuppressed) {
                         resumeOnFocusGain = false
                         targetPlaying = false
@@ -506,6 +507,10 @@ class PlaybackFadeEngine internal constructor(
                     finishTransitionsNow()
                     releaseTail()
                     crossfadeIn.set(1f)
+                    if (wasFadingOut) {
+                        pauseFade.set(if (fadesEnabled) 0f else 1f)
+                        player.pause()
+                    }
                     releaseAudioFocus()
                     updateNoisyMonitor()
                     if (wasSuppressed) {
@@ -536,6 +541,7 @@ class PlaybackFadeEngine internal constructor(
                             }
                         }
                     }
+                    updateNoisyMonitor()
                     scheduleTickNow()
                 }
             }
@@ -728,12 +734,21 @@ class PlaybackFadeEngine internal constructor(
     fun onStopOrClear() {
         if (released) return
         val wasSuppressed = resumeOnFocusGain
+        val wasFadingOut = !targetPlaying && player.playWhenReady
         resumeOnFocusGain = false
-        targetPlaying = if (wasSuppressed) false else player.playWhenReady
+        if (wasSuppressed) {
+            targetPlaying = false
+        }
         unseekableTrackKey = null
         finishTransitionsNow()
         stopTail(notifySession = false)
         crossfadeIn.set(1f)
+        if (wasFadingOut) {
+            // Cancel an in-flight pause/sleep-timer fade-out and pause the raw
+            // player now so a later prepare() cannot start at fading volume.
+            pauseFade.set(if (fadesEnabled) 0f else 1f)
+            player.pause()
+        }
         releaseAudioFocus()
         updateNoisyMonitor()
         if (wasSuppressed) {
@@ -889,10 +904,15 @@ class PlaybackFadeEngine internal constructor(
 
     private fun updateNoisyMonitor() {
         if (released) return
-        // Stay registered while any audio may still play (including during a
-        // pause or sleep-timer fade-out) or while waiting for transient focus.
+        val playerActive = player.playbackState == Player.STATE_BUFFERING ||
+            player.playbackState == Player.STATE_READY
+        // Stay registered while audio may still play (including during a pause
+        // or sleep-timer fade-out) or while waiting for transient focus, and
+        // unregister once idle or at queue end.
         noisyMonitor?.setEnabled(
-            targetPlaying || resumeOnFocusGain || player.playWhenReady || tailPlaying
+            resumeOnFocusGain ||
+                tailPlaying ||
+                (playerActive && (targetPlaying || player.playWhenReady))
         )
     }
 
@@ -1101,11 +1121,8 @@ class PlaybackFadeEngine internal constructor(
 
     private fun startCrossfade(plan: CrossfadePlan) {
         val tailPlayer = tail ?: return
-        // Compare main lateness against the plan start rather than the tail's
-        // landing position (already gated by TAIL_POSITION_TOLERANCE_MS) so
-        // slight early VBR landing doesn't falsely abort the crossfade.
-        val lateness = abs(player.currentPosition - plan.startPositionMs)
-        if (lateness > MAX_START_DRIFT_MS) {
+        // CrossfadePolicy.step already gates lateness to START_TOLERANCE_MS.
+        if (abs(player.currentPosition - plan.startPositionMs) > CrossfadePolicy.START_TOLERANCE_MS) {
             releaseTail()
             return
         }
@@ -1223,7 +1240,6 @@ class PlaybackFadeEngine internal constructor(
         internal const val RAMP_TICK_MS = 16L
         internal const val SCHEDULE_NEAR_TICK_MS = 40L
         internal const val SCHEDULE_FAR_TICK_MS = 1_000L
-        internal const val MAX_START_DRIFT_MS = 250L
         internal const val TAIL_POSITION_TOLERANCE_MS = 250L
         internal const val PLAN_DRIFT_TOLERANCE_MS = 150L
 

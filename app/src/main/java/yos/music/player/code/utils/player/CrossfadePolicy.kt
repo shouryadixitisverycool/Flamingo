@@ -44,10 +44,10 @@ object CrossfadePolicy {
 
     /**
      * How far the player may be from [CrossfadePlan.startPositionMs] when the
-     * start message arrives. Further away means the user seeked, and the
-     * prepared tail no longer lines up.
+     * start tick arrives. Further away means the user seeked or the main thread
+     * stalled too far past the prepared tail, so skip the crossfade cleanly.
      */
-    const val START_TOLERANCE_MS = 750L
+    const val START_TOLERANCE_MS = 250L
 
     /**
      * Returns the crossfade plan for the current track, or null to let it end
