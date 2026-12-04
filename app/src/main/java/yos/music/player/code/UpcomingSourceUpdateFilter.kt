@@ -81,7 +81,7 @@ internal class UpcomingSourceUpdateFilter(
      * starting/cancelling a fade-out or entering transient focus loss) to the
      * wrapped listener right away, before the underlying player changes state.
      */
-    fun syncSessionPlayState(reason: Int) {
+    fun syncSessionPlayState(reason: Int, forceIsPlaying: Boolean = false) {
         val flags = FlagSet.Builder()
         var changed = false
         val newPlayWhenReady = sessionPlayWhenReady?.invoke()
@@ -99,7 +99,7 @@ internal class UpcomingSourceUpdateFilter(
             changed = true
         }
         val newIsPlaying = sessionIsPlaying?.invoke()
-        if (newIsPlaying != null && newIsPlaying != lastIsPlaying) {
+        if (newIsPlaying != null && (forceIsPlaying || newIsPlaying != lastIsPlaying)) {
             lastIsPlaying = newIsPlaying
             delegate.onIsPlayingChanged(newIsPlaying)
             flags.add(Player.EVENT_IS_PLAYING_CHANGED)

@@ -249,7 +249,7 @@ internal interface FadeMainPlayerListener {
     fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int)
     fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int)
     fun onIsPlayingChanged(isPlaying: Boolean)
-    fun onMediaItemTransition()
+    fun onMediaItemTransition(reason: Int)
     fun onPlaybackStateChanged(playbackState: Int)
 }
 
@@ -335,7 +335,7 @@ class PlaybackFadeEngine internal constructor(
     private val settings: FadeSettings,
     private val focusControl: AudioFocusControl? = null,
     private val noisyMonitor: AudioBecomingNoisyMonitor? = null,
-    private val onSessionPlayStateChanged: ((reason: Int) -> Unit)? = null,
+    private val onSessionPlayStateChanged: ((reason: Int, forceIsPlaying: Boolean) -> Unit)? = null,
     registerAsActive: Boolean = false,
 ) {
     constructor(
@@ -343,7 +343,7 @@ class PlaybackFadeEngine internal constructor(
         createTailPlayer: () -> ExoPlayer,
         focusControl: AudioFocusControl? = null,
         noisyMonitor: AudioBecomingNoisyMonitor? = null,
-        onSessionPlayStateChanged: ((reason: Int) -> Unit)? = null,
+        onSessionPlayStateChanged: ((reason: Int, forceIsPlaying: Boolean) -> Unit)? = null,
     ) : this(
         player = ExoMainPlayerAdapter(player),
         createTailPlayer = { ExoTailPlayerAdapter(createTailPlayer()) },
@@ -391,6 +391,7 @@ class PlaybackFadeEngine internal constructor(
     private var tailPlan: PreparedTail? = null
     private var tailPlaying = false
     private var pendingTailCleanup = false
+    private var tailNeedsClear = false
     private var startingCrossfade = false
     private var pendingCrossfadeDurationMs: Long = 0L
     private var pendingCrossfadeStartedAtMs: Long = 0L
@@ -469,9 +470,12 @@ class PlaybackFadeEngine internal constructor(
             scheduleTickNow()
         }
 
-        override fun onMediaItemTransition() {
+        override fun onMediaItemTransition(reason: Int) {
             if (startingCrossfade) return
-            if (!runningPendingTransitions && pendingTransitions.isNotEmpty()) {
+            if (!runningPendingTransitions &&
+                pendingTransitions.isNotEmpty() &&
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            ) {
                 autoTransitionedDuringDip = true
             }
             unseekableTrackKey = null
@@ -561,9 +565,9 @@ class PlaybackFadeEngine internal constructor(
 
         override fun onPlayerError(error: Throwable) {
             runCatching { Log.w(TAG, "Crossfade tail failed", error) }
-            val failedKey = tailPlan?.let { it.mediaIndex to it.mediaId }
-                ?: player.currentMediaId()?.let { player.currentMediaItemIndex to it }
-            if (failedKey != null) unseekableTrackKey = failedKey
+            // Only blacklist a track that failed while preparing; an error while
+            // playing belongs to the previous track after main has already moved on.
+            tailPlan?.let { unseekableTrackKey = it.mediaIndex to it.mediaId }
             if (tailPlaying) crossfadeIn.set(1f)
             val wasPlaying = tailPlaying
             tailPlaying = false
@@ -571,6 +575,8 @@ class PlaybackFadeEngine internal constructor(
             pendingCrossfadeDurationMs = 0L
             tailFade.set(0f)
             pendingTailCleanup = true
+            tailNeedsClear = true
+            updateNoisyMonitor()
             if (wasPlaying) {
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             }
@@ -649,7 +655,10 @@ class PlaybackFadeEngine internal constructor(
                 targetPlaying = true
                 updateNoisyMonitor()
                 if (player.playWhenReady) player.pause()
-                notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                notifySessionPlayState(
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                    forceIsPlaying = true,
+                )
                 applyVolumes()
             }
 
@@ -657,7 +666,10 @@ class PlaybackFadeEngine internal constructor(
                 resumeOnFocusGain = false
                 targetPlaying = false
                 updateNoisyMonitor()
-                notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                notifySessionPlayState(
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                    forceIsPlaying = true,
+                )
                 if (player.playWhenReady) player.pause()
                 releaseAudioFocus()
                 applyVolumes()
@@ -715,16 +727,16 @@ class PlaybackFadeEngine internal constructor(
      */
     fun onStopOrClear() {
         if (released) return
-        val wasActive = targetPlaying || resumeOnFocusGain
+        val wasSuppressed = resumeOnFocusGain
         resumeOnFocusGain = false
-        targetPlaying = false
+        targetPlaying = if (wasSuppressed) false else player.playWhenReady
         unseekableTrackKey = null
         finishTransitionsNow()
         stopTail(notifySession = false)
         crossfadeIn.set(1f)
         releaseAudioFocus()
         updateNoisyMonitor()
-        if (wasActive) {
+        if (wasSuppressed) {
             notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
         }
         applyVolumes()
@@ -789,9 +801,11 @@ class PlaybackFadeEngine internal constructor(
         if (pendingTransitions.isEmpty()) return
         val actions = pendingTransitions.toList()
         pendingTransitions.clear()
+        val wasRampingDown = transitionFade.isRamping && transitionFade.target == 0f
         stopTail()
         crossfadeIn.set(1f)
-        // Push the muted gain to the player before the seek/skip runs.
+        // Mute immediately before running the queued seek/skip even on an early flush.
+        transitionFade.set(0f)
         applyVolumes()
         runningPendingTransitions = true
         try {
@@ -806,7 +820,7 @@ class PlaybackFadeEngine internal constructor(
             runningPendingTransitions = false
             autoTransitionedDuringDip = false
         }
-        if (transitionFade.isRamping && transitionFade.target == 0f) {
+        if (wasRampingDown) {
             transitionFade.rampTo(1f, TRANSITION_IN_MS, now)
         }
         applyVolumes()
@@ -875,7 +889,11 @@ class PlaybackFadeEngine internal constructor(
 
     private fun updateNoisyMonitor() {
         if (released) return
-        noisyMonitor?.setEnabled(targetPlaying || resumeOnFocusGain)
+        // Stay registered while any audio may still play (including during a
+        // pause or sleep-timer fade-out) or while waiting for transient focus.
+        noisyMonitor?.setEnabled(
+            targetPlaying || resumeOnFocusGain || player.playWhenReady || tailPlaying
+        )
     }
 
     private fun ensureAudioFocus(): AudioFocusGrant {
@@ -893,8 +911,8 @@ class PlaybackFadeEngine internal constructor(
         focusControl?.abandonFocus()
     }
 
-    private fun notifySessionPlayState(reason: Int) {
-        onSessionPlayStateChanged?.invoke(reason)
+    private fun notifySessionPlayState(reason: Int, forceIsPlaying: Boolean = false) {
+        onSessionPlayStateChanged?.invoke(reason, forceIsPlaying)
     }
 
     private fun finishTransitionsNow() {
@@ -1083,10 +1101,11 @@ class PlaybackFadeEngine internal constructor(
 
     private fun startCrossfade(plan: CrossfadePlan) {
         val tailPlayer = tail ?: return
-        // If the main thread stalled well past the prepared start position,
-        // skip the crossfade rather than re-seeking a ready tail into buffering.
-        val drift = abs(player.currentPosition - tailPlayer.currentPosition)
-        if (drift > MAX_START_DRIFT_MS) {
+        // Compare main lateness against the plan start rather than the tail's
+        // landing position (already gated by TAIL_POSITION_TOLERANCE_MS) so
+        // slight early VBR landing doesn't falsely abort the crossfade.
+        val lateness = abs(player.currentPosition - plan.startPositionMs)
+        if (lateness > MAX_START_DRIFT_MS) {
             releaseTail()
             return
         }
@@ -1094,10 +1113,12 @@ class PlaybackFadeEngine internal constructor(
         tailPlaying = true
         tailPlan = null
         pendingTailCleanup = false
+        tailNeedsClear = false
         unseekableTrackKey = null
         pendingCrossfadeDurationMs = 0L
         tailFade.set(1f)
         lastTailVolume = -1f
+        updateNoisyMonitor()
         tailPlayer.play()
 
         crossfadeIn.set(0f)
@@ -1154,15 +1175,18 @@ class PlaybackFadeEngine internal constructor(
     private fun releaseTail(notifySession: Boolean = true) {
         tailPlan = null
         pendingTailCleanup = false
+        val forceClear = tailNeedsClear
+        tailNeedsClear = false
         pendingCrossfadeDurationMs = 0L
         val wasPlaying = tailPlaying
         tailPlaying = false
         val tailPlayer = tail
-        if (tailPlayer != null && (wasPlaying || tailPlayer.playbackState != Player.STATE_IDLE)) {
+        if (tailPlayer != null && (wasPlaying || forceClear || tailPlayer.playbackState != Player.STATE_IDLE)) {
             tailPlayer.volume = 0f
             lastTailVolume = 0f
             tailPlayer.stopAndClear()
         }
+        updateNoisyMonitor()
         if (wasPlaying && notifySession) {
             notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
         }
@@ -1171,6 +1195,7 @@ class PlaybackFadeEngine internal constructor(
     private fun destroyTail(notifySession: Boolean = true) {
         tailPlan = null
         pendingTailCleanup = false
+        tailNeedsClear = false
         pendingCrossfadeDurationMs = 0L
         val wasPlaying = tailPlaying
         tailPlaying = false
@@ -1178,6 +1203,7 @@ class PlaybackFadeEngine internal constructor(
         tail?.removeListener(tailListener)
         tail?.release()
         tail = null
+        updateNoisyMonitor()
         if (wasPlaying && notifySession && !released) {
             notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
         }
@@ -1314,7 +1340,7 @@ private class ExoMainPlayerAdapter(private val player: ExoPlayer) : FadeMainPlay
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                listener.onMediaItemTransition()
+                listener.onMediaItemTransition(reason)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {

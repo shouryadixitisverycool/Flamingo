@@ -212,7 +212,9 @@ class PlaybackFadeEngineTest {
                 playbackState = Player.STATE_BUFFERING
                 isPlaying = false
             }
-            listeners.toList().forEach { it.onMediaItemTransition() }
+            listeners.toList().forEach {
+                it.onMediaItemTransition(Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+            }
             if (bufferOnNext) {
                 listeners.toList().forEach { it.onIsPlayingChanged(false) }
             }
@@ -223,10 +225,13 @@ class PlaybackFadeEngineTest {
             listeners.toList().forEach { it.onIsPlayingChanged(playing) }
         }
 
-        fun emitExternalTrackChange(newIndex: Int) {
+        fun emitExternalTrackChange(
+            newIndex: Int,
+            reason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+        ) {
             currentMediaItemIndex = newIndex
             currentPosition = 0L
-            listeners.toList().forEach { it.onMediaItemTransition() }
+            listeners.toList().forEach { it.onMediaItemTransition(reason) }
         }
 
         fun emitPlaybackState(state: Int) {
@@ -271,6 +276,7 @@ class PlaybackFadeEngineTest {
         }
 
         fun emitError(error: Throwable = RuntimeException("decoder failed")) {
+            playbackState = Player.STATE_IDLE
             listeners.toList().forEach { it.onPlayerError(error) }
         }
 
@@ -345,6 +351,7 @@ class PlaybackFadeEngineTest {
         val noisy: FakeNoisyMonitor,
         val tails: MutableList<FakeTailPlayer>,
         val sessionEvents: MutableList<Pair<Boolean, Boolean>>,
+        val forcedIsPlayingEvents: MutableList<Boolean>,
         val engine: PlaybackFadeEngine,
     )
 
@@ -359,6 +366,7 @@ class PlaybackFadeEngineTest {
         val noisy = FakeNoisyMonitor()
         val tails = mutableListOf<FakeTailPlayer>()
         val sessionEvents = mutableListOf<Pair<Boolean, Boolean>>()
+        val forcedIsPlayingEvents = mutableListOf<Boolean>()
         lateinit var engine: PlaybackFadeEngine
         engine = PlaybackFadeEngine(
             player = main,
@@ -368,12 +376,16 @@ class PlaybackFadeEngineTest {
             settings = settings,
             focusControl = focus,
             noisyMonitor = noisy,
-            onSessionPlayStateChanged = {
+            onSessionPlayStateChanged = { _, forceIsPlaying ->
                 sessionEvents += (engine.playWhenReadyForSession to engine.isPlayingForSession)
+                if (forceIsPlaying) forcedIsPlayingEvents += engine.isPlayingForSession
             },
         )
         scheduler.runDue()
-        return Harness(clock, scheduler, settings, main, focus, noisy, tails, sessionEvents, engine)
+        return Harness(
+            clock, scheduler, settings, main, focus, noisy, tails,
+            sessionEvents, forcedIsPlayingEvents, engine,
+        )
     }
 
     // 1. Far-tick preemption (skip/pause/play must not wait behind 1s crossfade tick)
@@ -964,6 +976,123 @@ class PlaybackFadeEngineTest {
         h.scheduler.advanceAndRun(140L)
         assertEquals(0f, volumeAtAction, eps)
         assertEquals(2, h.main.currentMediaItemIndex)
+    }
+
+    @Test
+    fun repeatTransitionDoesNotSwallowQueuedNextAndEarlyFlushMutesFirst() {
+        val h = createHarness()
+        h.engine.transition(skipIfAutoAdvanced = true) {
+            h.main.seekToNextMediaItem()
+        }
+        // Repeat-one loop during the 120ms dip must NOT consume a user Next press.
+        h.scheduler.advanceAndRun(60L)
+        h.main.emitExternalTrackChange(0, reason = Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+        h.scheduler.advanceAndRun(80L)
+        assertEquals(1, h.main.currentMediaItemIndex)
+        assertEquals(1, h.main.seekNextCalls)
+
+        // Early flush mid-dip must mute volume to 0f before executing queued seek.
+        h.scheduler.advanceAndRun(300L)
+        var volumeAtFlush = -1f
+        h.engine.transition { volumeAtFlush = h.main.volume }
+        h.scheduler.advanceAndRun(50L)
+        assertTrue(h.main.volume > 0.3f)
+        h.engine.runPendingTransitions()
+        assertEquals(0f, volumeAtFlush, eps)
+    }
+
+    @Test
+    fun noisyAudioDuringLongPauseFadeHardPausesImmediately() {
+        val h = createHarness()
+        h.engine.play()
+        // Sleep-timer 5s fade-out starts: noisy monitor must stay registered until playWhenReady is false.
+        h.engine.pause(durationMs = 5_000L)
+        assertTrue(h.main.playWhenReady)
+        assertTrue(h.noisy.isMonitoring)
+
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(0, h.main.pauseCalls)
+        h.noisy.fireNoisy()
+        assertEquals(1, h.main.pauseCalls)
+        assertFalse(h.main.playWhenReady)
+        assertFalse(h.noisy.isMonitoring)
+    }
+
+    @Test
+    fun earlyTailLandingWithinToleranceCombinedWithNormalMainLatenessStillCrossfades() {
+        val h = createHarness { tail ->
+            // Tail landed 200ms early (within 250ms TAIL_POSITION_TOLERANCE_MS).
+            tail.simulatedLandingPosition = 93_800L
+        }
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        // Main wakes 60ms past 94_000ms (total gap to tail is 260ms, but main lateness is only 60ms).
+        h.main.currentPosition = 94_060L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.main.seekNextCalls)
+        assertEquals(1, h.tails[0].playCalls)
+    }
+
+    @Test
+    fun tailErrorDuringActiveCrossfadeDoesNotBlacklistIncomingTrackAndStillClearsIdleTail() {
+        val h = createHarness()
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.main.currentMediaItemIndex)
+        assertEquals(1, h.tails[0].playCalls)
+
+        // Tail hits decode error mid-crossfade (ExoPlayer moves tail to STATE_IDLE).
+        h.tails[0].emitError()
+        assertEquals(1f, h.main.volume, eps)
+        h.scheduler.runDue()
+        // Even though tail moved to STATE_IDLE on error, deferred cleanup still calls stopAndClear().
+        assertEquals(1, h.tails[0].stopCalls)
+
+        // Incoming track (index 1) was NOT blacklisted and still crossfades into index 2.
+        h.main.currentPosition = 92_000L
+        h.scheduler.advanceAndRun(1_000L)
+        assertEquals(2, h.tails[0].prepareCalls)
+        h.main.currentPosition = 94_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(2, h.main.currentMediaItemIndex)
+    }
+
+    @Test
+    fun stopDuringNormalPlaybackKeepsTargetPlayingAlignedWithPlayerAndReacquiresFocusOnPrepare() {
+        val h = createHarness()
+        h.engine.play()
+        assertTrue(h.focus.held)
+        val requestsAfterPlay = h.focus.requests
+
+        // Normal stop() (not suppressed): releases focus while idle, targetPlaying stays aligned with playWhenReady.
+        h.main.emitPlaybackState(Player.STATE_IDLE)
+        h.engine.onStopOrClear()
+        assertFalse(h.focus.held)
+        assertTrue(h.engine.targetPlaying)
+
+        // Later setMediaItems + prepare() without play() re-acquires audio focus cleanly.
+        h.main.emitPlaybackState(Player.STATE_BUFFERING)
+        assertEquals(requestsAfterPlay + 1, h.focus.requests)
+        assertTrue(h.focus.held)
+    }
+
+    @Test
+    fun deniedOrDelayedPlayForcesIsPlayingFalseCallbackForOptimisticUiButtons() {
+        val main = FakeMainPlayer().apply {
+            playWhenReady = false
+            isPlaying = false
+        }
+        val focus = FakeFocusControl(nextGrant = AudioFocusGrant.FAILED)
+        val h = createHarness(main = main, focus = focus)
+
+        h.engine.play()
+        assertEquals(listOf(false), h.forcedIsPlayingEvents)
+
+        focus.nextGrant = AudioFocusGrant.DELAYED
+        h.engine.play()
+        assertEquals(listOf(false, false), h.forcedIsPlayingEvents)
     }
 
     @Test

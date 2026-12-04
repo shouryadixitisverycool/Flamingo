@@ -1343,8 +1343,10 @@ class YosPlaybackService : MediaSessionService() {
             },
             focusControl = audioFocusControl,
             noisyMonitor = PlatformAudioBecomingNoisyMonitor(this),
-            onSessionPlayStateChanged = { reason ->
-                filteredListeners.values.toList().forEach { it.syncSessionPlayState(reason) }
+            onSessionPlayStateChanged = { reason, forceIsPlaying ->
+                filteredListeners.values.toList().forEach {
+                    it.syncSessionPlayState(reason, forceIsPlaying)
+                }
             },
         )
         fadeEngine = engine
@@ -1399,14 +1401,59 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekToDefaultPosition(mediaItemIndex: Int) =
                 engine.transition { player.seekToDefaultPosition(mediaItemIndex) }
 
-            override fun seekBack() = engine.transition { player.seekBack() }
+            override fun seekBack() {
+                val targetIndex = player.currentMediaItemIndex
+                val targetPos = (player.currentPosition - player.seekBackIncrement).coerceAtLeast(0L)
+                engine.transition {
+                    if (targetIndex in 0 until player.mediaItemCount) {
+                        player.seekTo(targetIndex, targetPos)
+                    } else {
+                        player.seekBack()
+                    }
+                }
+            }
 
-            override fun seekForward() = engine.transition { player.seekForward() }
+            override fun seekForward() {
+                val targetIndex = player.currentMediaItemIndex
+                val dur = player.duration
+                val targetPos = (player.currentPosition + player.seekForwardIncrement).let { pos ->
+                    if (dur != C.TIME_UNSET && dur > 0L) pos.coerceAtMost(dur) else pos
+                }
+                engine.transition {
+                    if (targetIndex in 0 until player.mediaItemCount) {
+                        player.seekTo(targetIndex, targetPos)
+                    } else {
+                        player.seekForward()
+                    }
+                }
+            }
 
-            override fun seekToPrevious() = engine.transition { player.seekToPrevious() }
+            override fun seekToPrevious() {
+                val targetIndex = player.currentMediaItemIndex
+                val prevIndex = player.previousMediaItemIndex
+                val restartCurrent = player.currentPosition > player.maxSeekToPreviousPosition ||
+                    prevIndex == C.INDEX_UNSET
+                engine.transition {
+                    if (restartCurrent && targetIndex in 0 until player.mediaItemCount) {
+                        player.seekTo(targetIndex, 0L)
+                    } else if (prevIndex in 0 until player.mediaItemCount) {
+                        player.seekToDefaultPosition(prevIndex)
+                    } else {
+                        player.seekToPrevious()
+                    }
+                }
+            }
 
-            override fun seekToPreviousMediaItem() =
-                engine.transition { player.seekToPreviousMediaItem() }
+            override fun seekToPreviousMediaItem() {
+                val prevIndex = player.previousMediaItemIndex
+                engine.transition {
+                    if (prevIndex in 0 until player.mediaItemCount) {
+                        player.seekToDefaultPosition(prevIndex)
+                    } else {
+                        player.seekToPreviousMediaItem()
+                    }
+                }
+            }
 
             override fun seekToNext() =
                 engine.transition(skipIfAutoAdvanced = true) { player.seekToNext() }
