@@ -60,11 +60,9 @@ jobs:
           retention-days: 7
 
   lint:
-    name: Android lint (non-blocking)
+    name: Android lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # No lint baseline yet. Make this blocking once one is committed.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 

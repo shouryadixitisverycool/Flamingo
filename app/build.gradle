@@ -104,6 +104,11 @@ android {
         stabilityConfigurationFile = file "${project.rootDir}/stability_config.conf"
     }
 
+    lint {
+        // Locales intentionally fall back to English for some strings (e.g. Hi-Res in zh).
+        warning 'MissingTranslation'
+    }
+
 }
 
 dependencies {
