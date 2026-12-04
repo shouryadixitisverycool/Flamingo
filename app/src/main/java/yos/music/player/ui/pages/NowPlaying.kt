@@ -849,7 +849,8 @@ private fun LargeLandscapeNowPlaying(
     Modifier
         .fillMaxSize()
         .statusBarsPadding()
-        // Displays narrower than 600dp put the navigation bar on the side in landscape.
+        // Displays whose shorter side is under 600dp put the navigation bar on the side in
+        // landscape.
         .navigationBarsPadding(bottom = false)
         .padding(top = LargeLandscapeTopPadding)
 ) {
@@ -906,7 +907,8 @@ private fun LargeLandscapeNowPlaying(
             .offset(x = paneStart)
             .width(paneWidth)
             .fillMaxHeight()
-            .navigationBarsPadding()
+            // The side insets are already applied around the whole layout.
+            .navigationBarsPadding(start = false, end = false)
     ) {
         // Unlike the phone layout, the lyrics leave composition when hidden: an invisible
         // lyric view here would sit over the centred column and take its taps.
