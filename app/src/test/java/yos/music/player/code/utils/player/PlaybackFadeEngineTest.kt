@@ -155,6 +155,7 @@ class PlaybackFadeEngineTest {
 
         var bufferOnNext = false
         var playCalls = 0
+        var volumeAtLastPlay = -1f
         var pauseCalls = 0
         var seekNextCalls = 0
 
@@ -180,6 +181,7 @@ class PlaybackFadeEngineTest {
 
         override fun play() {
             playCalls++
+            volumeAtLastPlay = volume
             if (!playWhenReady) {
                 playWhenReady = true
                 isPlaying = playbackState == Player.STATE_READY
@@ -1217,5 +1219,77 @@ class PlaybackFadeEngineTest {
         single.currentPosition = 94_000L
         h.scheduler.advanceAndRun(40L)
         assertEquals(1, single.seekNextCalls)
+    }
+
+    @Test
+    fun chainedTransitionsWithinDipResolveSequentiallyAndOnlyFirstSeesAutoAdvance() {
+        val h = createHarness()
+        val seenAutoAdvanced = mutableListOf<Boolean>()
+        val isFirstFlags = mutableListOf<Boolean>()
+
+        // Queue two commands within the same 120ms dip while a natural track end happens.
+        isFirstFlags += !h.engine.hasPendingTransitions
+        h.engine.transition { autoAdvanced -> seenAutoAdvanced += autoAdvanced }
+        isFirstFlags += !h.engine.hasPendingTransitions
+        h.engine.transition { autoAdvanced -> seenAutoAdvanced += autoAdvanced }
+
+        assertEquals(listOf(true, false), isFirstFlags)
+
+        h.scheduler.advanceAndRun(50L)
+        h.main.emitExternalTrackChange(1) // MEDIA_ITEM_TRANSITION_REASON_AUTO
+        h.scheduler.advanceAndRun(100L)
+
+        // Only the first queued command sees autoAdvanced = true; chained commands see false.
+        assertEquals(listOf(true, false), seenAutoAdvanced)
+    }
+
+    @Test
+    fun playAppliesZeroVolumeBeforeStartingPlayerWhenFadePlayEnabledWhilePaused() {
+        val settings = FakeSettings(fadePlay = false)
+        val main = FakeMainPlayer().apply {
+            playWhenReady = false
+            isPlaying = false
+            volume = 1f
+        }
+        val h = createHarness(settings = settings, main = main)
+        assertEquals(1f, main.volume, eps)
+
+        // Enable FadePlay while paused and press Play: volume must hit 0f BEFORE player.play().
+        settings.fadePlay = true
+        h.engine.play()
+        assertEquals(0f, main.volumeAtLastPlay, eps)
+
+        // Ramps smoothly up to 1f over PLAY_FADE_MS.
+        h.scheduler.advanceAndRun(PlaybackFadeEngine.PLAY_FADE_MS + 32L)
+        assertEquals(1f, main.volume, eps)
+    }
+
+    @Test
+    fun crossfadeWithShortRemainingTailAfterBufferingRampsTailDownInsteadOfHardCut() {
+        val settings = FakeSettings(crossfadeDurationMs = 2_000L)
+        val main = FakeMainPlayer().apply { bufferOnNext = true }
+        val h = createHarness(settings = settings, main = main)
+
+        main.currentPosition = 96_000L
+        h.scheduler.advanceAndRun(1_000L)
+        main.currentPosition = 98_000L
+        h.scheduler.advanceAndRun(40L)
+        assertEquals(1, h.tails[0].playCalls)
+        assertEquals(1f, h.tails[0].volume, eps)
+
+        // Next track finishes buffering after 1600ms -> 400ms (< MIN_DURATION_MS) remains.
+        h.scheduler.advanceAndRun(1_600L)
+        main.playbackState = Player.STATE_READY
+        main.emitIsPlaying(true)
+
+        // Tail must still be playing and ramping down smoothly instead of hard-cut to 0f.
+        assertEquals(0, h.tails[0].stopCalls)
+        h.scheduler.advanceAndRun(125L)
+        assertTrue("Expected tail mid-ramp, got ${h.tails[0].volume}", h.tails[0].volume in 0.1f..0.95f)
+
+        // After TRANSITION_IN_MS (250ms), tail finishes fading out and stops cleanly.
+        h.scheduler.advanceAndRun(160L)
+        assertEquals(1, h.tails[0].stopCalls)
+        assertEquals(1f, main.volume, eps)
     }
 }

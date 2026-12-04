@@ -167,8 +167,6 @@ fun Settings(navController: NavController) =
                             SwitchItem(
                                 enabled = crossfadeMs > 0L,
                                 title = stringResource(id = R.string.settings_audio_crossfade_album_gapless),
-                                // The row is greyed out with crossfade off; the switch
-                                // itself doesn't honour `enabled`, so drop the handler too.
                                 onClick = if (crossfadeMs > 0L) {
                                     {
                                         SettingsLibrary.CrossfadeKeepAlbumsGapless =

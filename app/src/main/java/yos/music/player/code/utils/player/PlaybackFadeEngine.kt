@@ -380,7 +380,7 @@ class PlaybackFadeEngine internal constructor(
 
     private data class PendingTransition(
         val skipIfAutoAdvanced: Boolean,
-        val action: () -> Unit,
+        val action: (autoAdvanced: Boolean) -> Unit,
     )
 
     private val pendingTransitions = ArrayList<PendingTransition>()
@@ -637,6 +637,9 @@ class PlaybackFadeEngine internal constructor(
             player.playbackSuppressionReason
         }
 
+    val hasPendingTransitions: Boolean
+        get() = pendingTransitions.isNotEmpty()
+
     fun play() {
         when (ensureAudioFocus()) {
             AudioFocusGrant.GRANTED -> {
@@ -644,12 +647,12 @@ class PlaybackFadeEngine internal constructor(
                 targetPlaying = true
                 if (fadesEnabled) {
                     if (!player.playWhenReady) pauseFade.set(0f)
-                    player.play()
                     pauseFade.rampTo(1f, PLAY_FADE_MS, now)
                 } else {
                     pauseFade.set(1f)
-                    player.play()
                 }
+                applyVolumes()
+                player.play()
                 updateNoisyMonitor()
                 notifySessionPlayState(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 applyVolumes()
@@ -767,13 +770,16 @@ class PlaybackFadeEngine internal constructor(
      * natural track transition that happened during the 120 ms dip satisfies
      * that one skip instead of jumping two tracks.
      */
-    fun transition(skipIfAutoAdvanced: Boolean = false, action: () -> Unit) {
+    fun transition(
+        skipIfAutoAdvanced: Boolean = false,
+        action: (autoAdvanced: Boolean) -> Unit,
+    ) {
         if (!fadesEnabled || !targetPlaying || !hasAudiblePlayback) {
             finishTransitionsNow()
             stopTail()
             crossfadeIn.set(1f)
             applyVolumes()
-            action()
+            action(false)
             return
         }
         if (pendingTransitions.isEmpty()) autoTransitionedDuringDip = false
@@ -825,10 +831,12 @@ class PlaybackFadeEngine internal constructor(
         runningPendingTransitions = true
         try {
             actions.forEach { pending ->
-                if (pending.skipIfAutoAdvanced && autoTransitionedDuringDip) {
-                    autoTransitionedDuringDip = false
+                val consumedAutoAdvance = autoTransitionedDuringDip
+                autoTransitionedDuringDip = false
+                if (pending.skipIfAutoAdvanced && consumedAutoAdvance) {
+                    // Natural track end already advanced one track.
                 } else {
-                    pending.action()
+                    pending.action(consumedAutoAdvance)
                 }
             }
         } finally {
@@ -1171,8 +1179,15 @@ class PlaybackFadeEngine internal constructor(
         if (remaining >= CrossfadePolicy.MIN_DURATION_MS) {
             beginCrossfadeRamps(remaining)
         } else {
-            // Most of the tail already played while buffering; fade smoothly into the new track.
-            stopTail()
+            // Most of the tail already played while buffering; ramp out whatever
+            // tail remains so we don't hard-cut it, and fade in the new track.
+            if (remaining > 0L) {
+                tailFade.rampTo(0f, minOf(remaining, TRANSITION_IN_MS), now, FadeCurve.EQUAL_POWER_OUT) {
+                    stopTail()
+                }
+            } else {
+                stopTail()
+            }
             crossfadeIn.rampTo(1f, TRANSITION_IN_MS, now)
         }
         applyVolumes()
