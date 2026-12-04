@@ -2,8 +2,12 @@ package yos.music.player.ui.widgets.audio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothHearingAid
+import android.bluetooth.BluetoothLeAudio
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
@@ -41,25 +45,18 @@ fun rememberBluetoothAudioConnected(): Boolean
         val refreshBluetoothAudioConnected = {
             bluetoothAudioConnected.value = isBluetoothAudioConnected(context, bluetoothAdapter)
         }
+        val actions = bluetoothRefreshActions()
         val receiver = object : BroadcastReceiver()
         {
             override fun onReceive(context: Context?, intent: Intent?)
             {
-                when (intent?.action) {
-                    BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
-                    BluetoothAdapter.ACTION_STATE_CHANGED,
-                    BluetoothDevice.ACTION_ACL_CONNECTED,
-                    BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                    ACTION_BLUETOOTH_STATUS_REFRESH -> refreshBluetoothAudioConnected()
+                if (intent?.action in actions) {
+                    refreshBluetoothAudioConnected()
                 }
             }
         }
         val filter = IntentFilter().apply {
-            addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
-            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
-            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-            addAction(ACTION_BLUETOOTH_STATUS_REFRESH)
+            actions.forEach(::addAction)
         }
 
         ContextCompat.registerReceiver(
@@ -99,6 +96,22 @@ private fun isBluetoothAudioConnected(
             bluetoothAdapter.getProfileConnectionState(profile) == BluetoothAdapter.STATE_CONNECTED
         }
     }.getOrDefault(false)
+}
+
+private fun bluetoothRefreshActions(): Set<String> = buildSet {
+    add(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+    add(BluetoothAdapter.ACTION_STATE_CHANGED)
+    add(BluetoothDevice.ACTION_ACL_CONNECTED)
+    add(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+    add(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+    add(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        add(BluetoothHearingAid.ACTION_CONNECTION_STATE_CHANGED)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        add(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
+    }
+    add(ACTION_BLUETOOTH_STATUS_REFRESH)
 }
 
 private fun audioProfiles(): List<Int> = buildList {
