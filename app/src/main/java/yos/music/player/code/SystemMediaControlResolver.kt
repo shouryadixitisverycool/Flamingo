@@ -46,7 +46,10 @@ internal fun outputPickerSteps(sdkInt: Int, manufacturer: String): List<OutputPi
             vendor.contains("samsung") -> add(OutputPickerStep.SamsungMediaPanel)
         }
         when {
-            sdkInt >= 34 -> add(OutputPickerStep.SystemOutputSwitcher)
+            sdkInt >= 34 -> {
+                add(OutputPickerStep.SystemOutputSwitcher)
+                add(OutputPickerStep.SystemUiOutputDialog)
+            }
             sdkInt >= 31 -> add(OutputPickerStep.SystemUiOutputDialog)
             sdkInt == 30 -> add(OutputPickerStep.SettingsOutputPanel)
         }
@@ -56,10 +59,11 @@ internal fun outputPickerSteps(sdkInt: Int, manufacturer: String): List<OutputPi
 class SystemMediaControlResolver(private val context: Context) {
 
     /**
-     * Opens the best available audio output picker. Returns false only if every option failed.
+     * Opens the best available audio output picker.
      */
-    fun intentSystemMediaDialog(): Boolean =
+    fun intentSystemMediaDialog() {
         outputPickerSteps(Build.VERSION.SDK_INT, Build.MANUFACTURER).any(::tryStep)
+    }
 
     private fun tryStep(step: OutputPickerStep): Boolean = when (step) {
         OutputPickerStep.XiaomiMiPlay -> startActivitySafely(

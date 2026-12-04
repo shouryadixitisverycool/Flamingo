@@ -1,6 +1,7 @@
 package yos.music.player.ui.widgets.audio
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +25,7 @@ const val ACTION_BLUETOOTH_STATUS_REFRESH = "yos.music.player.BLUETOOTH_STATUS_R
  * True while a Bluetooth audio device (headphones, speaker, car kit) is connected. Drives the
  * output button icon in the mini player and on Now Playing.
  */
+@SuppressLint("MissingPermission")
 @Composable
 fun rememberBluetoothAudioConnected(): Boolean
 {
@@ -32,19 +35,22 @@ fun rememberBluetoothAudioConnected(): Boolean
 
     DisposableEffect(context, bluetoothAdapter) {
         val refreshBluetoothAudioConnected = {
-            bluetoothAudioConnected.value = if (ContextCompat.checkSelfPermission(
+            bluetoothAudioConnected.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.BLUETOOTH_CONNECT,
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 false
             } else {
-                bluetoothAdapter
-                    ?.bondedDevices
-                    ?.any { device ->
-                        device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO &&
-                            device.isConnected()
-                    } == true
+                runCatching {
+                    bluetoothAdapter
+                        ?.bondedDevices
+                        ?.any { device ->
+                            device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO &&
+                                device.isConnected()
+                        } == true
+                }.getOrDefault(false)
             }
         }
         val receiver = object : BroadcastReceiver()

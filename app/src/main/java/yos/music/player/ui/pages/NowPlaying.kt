@@ -144,7 +144,6 @@ import yos.music.player.code.MediaController.musicPlaying
 import yos.music.player.code.MediaController.playingMusicList
 import yos.music.player.code.MediaController.queueShuffleEnabled
 import yos.music.player.code.SystemMediaControlResolver
-import yos.music.player.ui.widgets.audio.rememberBluetoothAudioConnected
 import yos.music.player.code.VolumeChangeReceiver
 import yos.music.player.code.YosPlaybackService
 import yos.music.player.code.utils.lrc.YosMediaEvent
@@ -173,6 +172,7 @@ import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.YosLyricView
 import yos.music.player.ui.widgets.effects.YosFloatingLight
 import yos.music.player.ui.widgets.audio.MusicQualityIndicator
+import yos.music.player.ui.widgets.audio.rememberBluetoothAudioConnected
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import yos.music.player.ui.widgets.basic.ActionItem
@@ -2236,7 +2236,6 @@ fun RowScope.AirPlay() {
             .weight(1f)
             .clickable(
                 onClick = { outputPicker.intentSystemMediaDialog() },
-                onClickLabel = label,
                 role = Role.Button,
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() })

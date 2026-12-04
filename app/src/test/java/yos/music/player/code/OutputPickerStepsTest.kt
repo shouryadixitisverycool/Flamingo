@@ -15,7 +15,7 @@ class OutputPickerStepsTest
     fun android14_usesSystemOutputSwitcher()
     {
         assertEquals(
-            listOf(SystemOutputSwitcher, BluetoothSettings),
+            listOf(SystemOutputSwitcher, SystemUiOutputDialog, BluetoothSettings),
             outputPickerSteps(sdkInt = 34, manufacturer = "Google"),
         )
     }
@@ -62,7 +62,7 @@ class OutputPickerStepsTest
     fun samsung_triesMediaPanelThenStockPicker()
     {
         assertEquals(
-            listOf(SamsungMediaPanel, SystemOutputSwitcher, BluetoothSettings),
+            listOf(SamsungMediaPanel, SystemOutputSwitcher, SystemUiOutputDialog, BluetoothSettings),
             outputPickerSteps(sdkInt = 34, manufacturer = "samsung"),
         )
     }

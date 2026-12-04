@@ -85,6 +85,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -114,8 +117,6 @@ import yos.music.player.code.ListenHistoryManager
 import yos.music.player.code.ListenStatsManager
 import yos.music.player.code.MediaController
 import yos.music.player.code.SystemMediaControlResolver
-import yos.music.player.ui.widgets.audio.ACTION_BLUETOOTH_STATUS_REFRESH
-import yos.music.player.ui.widgets.audio.rememberBluetoothAudioConnected
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
@@ -159,6 +160,8 @@ import yos.music.player.ui.theme.YosMusicTheme
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.withNight
+import yos.music.player.ui.widgets.audio.ACTION_BLUETOOTH_STATUS_REFRESH
+import yos.music.player.ui.widgets.audio.rememberBluetoothAudioConnected
 import yos.music.player.ui.widgets.basic.BottomNavigator
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.NavItem
@@ -1220,6 +1223,7 @@ class MainActivity : BaseActivity() {
                                                                                 18.dp
                                                                             )
                                                                         )
+                                                                        val audioOutputLabel = stringResource(R.string.now_playing_audio_output)
                                                                         Box(
                                                                             modifier = Modifier
                                                                                 .size(36.dp)
@@ -1228,12 +1232,16 @@ class MainActivity : BaseActivity() {
                                                                                     indication = ripple(
                                                                                         bounded = false
                                                                                     ),
+                                                                                    role = Role.Button,
                                                                                     onClick = {
                                                                                         Vibrator.click(
                                                                                             context
                                                                                         )
                                                                                         systemMediaControlResolver.intentSystemMediaDialog()
-                                                                                    }),
+                                                                                    })
+                                                                                .semantics {
+                                                                                    contentDescription = audioOutputLabel
+                                                                                },
                                                                             contentAlignment = Alignment.Center
                                                                         ) {
                                                                             val bluetoothAudioConnected = rememberBluetoothAudioConnected()
@@ -1253,7 +1261,7 @@ class MainActivity : BaseActivity() {
                                                                                             R.drawable.ic_nowplaying_airplay
                                                                                         }
                                                                                     ),
-                                                                                    contentDescription = stringResource(R.string.now_playing_audio_output),
+                                                                                    contentDescription = null,
                                                                                     modifier = Modifier
                                                                                         .size(if (connected) 27.dp else 21.5.dp),
                                                                                     tint = Color.Black withNight Color.White
@@ -1308,7 +1316,7 @@ class MainActivity : BaseActivity() {
             }
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || permissions[Manifest.permission.BLUETOOTH_CONNECT] != false) {
-                sendBroadcast(Intent(ACTION_BLUETOOTH_STATUS_REFRESH))
+                sendBroadcast(Intent(ACTION_BLUETOOTH_STATUS_REFRESH).setPackage(packageName))
             }
         }
 
