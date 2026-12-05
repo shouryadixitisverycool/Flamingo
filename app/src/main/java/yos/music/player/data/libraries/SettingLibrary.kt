@@ -150,6 +150,20 @@ object SettingsLibrary {
         initialValue = false
     )
 
+    @Stable
+    var AnimatedAlbumCoverQuality by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_animated_album_cover_quality",
+        initialValue = "medium"
+    )
+
+    @Stable
+    var AnimatedAlbumCoverCacheLimitMb by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_animated_album_cover_cache_limit_mb",
+        initialValue = 150
+    )
+
     fun isAnimatedAlbumCoverBlacklisted(albumName: String): Boolean
     {
         val normalizedAlbumName = albumName.trim()

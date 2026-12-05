@@ -25,8 +25,16 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">動態專輯封面</string>
-    <string name="settings_library_animated_album_covers_desc">播放歌曲目錄下 anim 資料夾中的本機專輯 MP4。API 下載內容會儲存在應用程式快取中。</string>
+    <string name="settings_library_animated_album_covers_desc">播放歌曲目錄下 anim 資料夾中的本機 MP4。本機檔案一律優先使用，且不會被刪除。</string>
     <string name="settings_library_animated_album_covers_use_api">使用 API（需要互聯網）</string>
+    <string name="settings_library_animated_album_covers_api_desc">API 會依所選畫質下載封面。畫質越高越清晰，但會使用更多數據流量和儲存空間。下載的封面會儲存在應用程式快取中，超過上限時先刪除最舊的。「僅串流」（0 MB）會透過網路播放封面，不儲存到本機。</string>
+    <string name="settings_library_animated_album_cover_quality">封面畫質</string>
+    <string name="settings_library_animated_album_cover_quality_low">低（%dp）</string>
+    <string name="settings_library_animated_album_cover_quality_medium">中（%dp）</string>
+    <string name="settings_library_animated_album_cover_quality_high">高（%dp）</string>
+    <string name="settings_library_animated_album_cover_cache_limit">快取上限</string>
+    <string name="settings_library_animated_album_cover_cache_limit_stream_only">僅串流</string>
+    <string name="settings_library_animated_album_cover_cache_limit_value">%d MB</string>
     <string name="settings_library_animated_album_cover_blacklist">動態封面黑名單</string>
     <string name="settings_library_animated_album_cover_blacklist_placeholder">每行一張專輯</string>
     <string name="settings_library_animated_album_cover_blacklist_hint">每行輸入一張專輯名稱。黑名單中的專輯不會呼叫動態封面 API，但現有本機 MP4 仍可播放。</string>

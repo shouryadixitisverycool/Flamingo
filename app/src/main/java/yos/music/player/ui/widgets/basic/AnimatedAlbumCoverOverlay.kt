@@ -10,25 +10,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.launch
 import yos.music.player.code.AnimatedArtworkLibrary
+import yos.music.player.code.AnimatedArtworkSource
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
-import java.io.File
 
 @Stable
 class AnimatedAlbumCoverState internal constructor(
@@ -45,32 +48,65 @@ fun rememberAnimatedAlbumCoverState(
 ): AnimatedAlbumCoverState
 {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val animatedAlbumCovers = SettingsLibrary.AnimatedAlbumCovers
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
-    var animatedArtworkFile by remember(music?.uri, music?.album, active, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist) {
-        mutableStateOf<File?>(null)
+    val animatedAlbumCoverQuality = SettingsLibrary.AnimatedAlbumCoverQuality
+    val animatedAlbumCoverCacheLimitMb = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb
+    var animatedArtworkSource by remember(
+        music?.uri,
+        music?.album,
+        active,
+        animatedAlbumCovers,
+        animatedAlbumCoversUseApi,
+        animatedAlbumCoverBlacklist,
+        animatedAlbumCoverQuality,
+        animatedAlbumCoverCacheLimitMb
+    ) {
+        mutableStateOf<AnimatedArtworkSource?>(null)
     }
 
-    LaunchedEffect(music?.uri, music?.album, active, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
-    {
-        animatedArtworkFile = if (!active || music == null)
+    LaunchedEffect(
+        music?.uri,
+        music?.album,
+        active,
+        animatedAlbumCovers,
+        animatedAlbumCoversUseApi,
+        animatedAlbumCoverBlacklist,
+        animatedAlbumCoverQuality,
+        animatedAlbumCoverCacheLimitMb
+    ) {
+        animatedArtworkSource = if (!active || music == null)
         {
             null
         }
         else
         {
-            AnimatedArtworkLibrary.resolveArtworkFile(context.applicationContext, music)
+            AnimatedArtworkLibrary.resolveArtwork(context.applicationContext, music)
         }
     }
 
-    val artworkFile = animatedArtworkFile
-    if (artworkFile == null) {return AnimatedAlbumCoverState(null, isPlaying, false)}
+    val artworkSource = animatedArtworkSource
+    if (artworkSource == null) {return AnimatedAlbumCoverState(null, isPlaying, false)}
 
-    val artworkUri = remember(artworkFile) { Uri.fromFile(artworkFile) }
+    val mediaItem = remember(artworkSource) {
+        when (artworkSource)
+        {
+            is AnimatedArtworkSource.LocalFile -> MediaItem.fromUri(Uri.fromFile(artworkSource.file))
+            is AnimatedArtworkSource.Stream -> {
+                val builder = MediaItem.Builder().setUri(artworkSource.url)
+                if (artworkSource.isHls)
+                {
+                    builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                builder.build()
+            }
+        }
+    }
     val latestIsPlaying = rememberUpdatedState(isPlaying)
-    var videoPrepared by remember(artworkFile) { mutableStateOf(false) }
-    val player = remember(artworkFile) {
+    var videoPrepared by remember(artworkSource) { mutableStateOf(false) }
+    val player = remember(artworkSource) {
         ExoPlayer.Builder(context.applicationContext).build().apply {
             volume = 0f
             trackSelectionParameters = trackSelectionParameters
@@ -78,7 +114,7 @@ fun rememberAnimatedAlbumCoverState(
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()
             repeatMode = Player.REPEAT_MODE_ONE
-            setMediaItem(MediaItem.fromUri(artworkUri))
+            setMediaItem(mediaItem)
             prepare()
         }
     }
@@ -95,6 +131,15 @@ fun rememberAnimatedAlbumCoverState(
             override fun onPlayerError(error: PlaybackException)
             {
                 videoPrepared = false
+                if (artworkSource is AnimatedArtworkSource.Stream)
+                {
+                    scope.launch {
+                        AnimatedArtworkLibrary.invalidateCachedStreamUrl(
+                            context.applicationContext,
+                            artworkSource.cacheKey
+                        )
+                    }
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int)
