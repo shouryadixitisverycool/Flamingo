@@ -15,7 +15,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,10 +30,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,7 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -70,12 +74,12 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,18 +91,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.constrain
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
+import yos.music.player.code.utils.lrc.YosLyricText
 import yos.music.player.code.utils.lrc.YosMediaEvent
 import yos.music.player.code.utils.lrc.YosUIConfig
 import yos.music.player.code.utils.others.Vibrator
@@ -108,6 +120,7 @@ import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.ui.widgets.basic.YosWrapper
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.ceil
 
 val yosEasing = CubicBezierEasing(0.75f, 0.0f, 0.25f, 1.0f)
 
@@ -127,6 +140,9 @@ fun YosLyricView(
     lineEndTimesLambda: () -> List<Float> = { emptyList() },
     lineTransliterationsLambda: () -> List<String?> = { emptyList() },
     lineSubtitlesLambda: () -> List<String?> = { emptyList() },
+    lineBackgroundsLambda: () -> List<List<Pair<Float, String>>?> = {
+        MediaViewModelObject.lyricLineBackgrounds
+    },
     isTtmlLyricsLambda: () -> Boolean = { false },
     liveTimeLambda: () -> Int,
     liveTimeActiveLambda: () -> Boolean = { true },
@@ -149,6 +165,7 @@ fun YosLyricView(
     val lineEndTimes = lineEndTimesLambda()
     val lineTransliterations = lineTransliterationsLambda()
     val lineSubtitles = lineSubtitlesLambda()
+    val lineBackgrounds = lineBackgroundsLambda()
     val isTtmlLyrics = isTtmlLyricsLambda()
 
     //val thisLyricLines = MediaViewModelObject.mainLyricLines
@@ -252,9 +269,6 @@ fun YosLyricView(
         }
         // 顶部边距
 
-        val space = 0.dp
-        // 行距
-
         val measurer = rememberTextMeasurer(
             cacheSize = 32
         )
@@ -264,19 +278,20 @@ fun YosLyricView(
                 scrollState.layoutInfo.visibleItemsInfo
             }
         }
-        val targetItem = remember("YosLyricView_targetItem") {
+        // Keyed on the anchor state, which is a new object when the lyrics change.
+        val targetItem = remember("YosLyricView_targetItem", focusedLyricAnchorIndex) {
             derivedStateOf {
                 visibleItems.value.find {
                     it.index == focusedLyricAnchorIndex.value + 1
                 }
             }
         }
-        val currentOffset = remember("YosLyricView_currentOffset", targetOffset) {
+        val currentOffset = remember("YosLyricView_currentOffset", targetItem, targetOffset) {
             derivedStateOf {
                 targetItem.value?.offset ?: targetOffset.toInt()
             }
         }
-        val scrollDistance = remember("YosLyricView_scrollDistance", targetOffset) {
+        val scrollDistance = remember("YosLyricView_scrollDistance", currentOffset, targetOffset) {
             derivedStateOf {
                 currentOffset.value - targetOffset
             }
@@ -287,11 +302,6 @@ fun YosLyricView(
             derivedStateOf {
                 val anchor = focusedLyricAnchorIndex.value
                 (anchor >= 0 && scrollState.layoutInfo.visibleItemsInfo.any { it.index - 1 == anchor }) && enableLyricScroll.value
-            }
-        }
-        val nowFirst = remember("YosLyricView_nowFirst") {
-            derivedStateOf {
-                scrollState.firstVisibleItemIndex
             }
         }
         val supportBlur = rememberSaveable(key = "supportBlur") {
@@ -317,9 +327,37 @@ fun YosLyricView(
             }
         }
 
+        val wave = remember(lrcEntries) { LyricWave() }
+        // Wakes the wave driver below when a new wave starts.
+        val waveGeneration = remember(wave) { mutableIntStateOf(0) }
+
+        YosWrapper {
+            LaunchedEffect(wave) {
+                // collect, not collectLatest: a running loop already picks up new waves, and
+                // restarting it could drop a frame's scroll.
+                snapshotFlow { waveGeneration.intValue }.collect {
+                    while (wave.isRunning) {
+                        val now = withFrameNanos { it }
+                        val delta = wave.scrollDelta(now)
+                        if (delta != 0f) {
+                            try {
+                                scrollState.scrollBy(delta)
+                            } catch (e: CancellationException) {
+                                // A drag took over the list (higher scroll priority). Drop the
+                                // wave and keep the driver alive for the next one.
+                                if (!currentCoroutineContext().isActive) throw e
+                                wave.clear()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         YosWrapper {
             LaunchedEffect(isUserScrolling.value) {
                 if (isUserScrolling.value) {
+                    wave.clear()
                     enableLyricScroll.value = false
                 } else {
                     delay(1600)
@@ -414,8 +452,23 @@ fun YosLyricView(
                             otherSideForLines.getOrElse(index) { false }
                         }
 
+                        // Read in composition, not in remember: the list is a state list whose
+                        // instance never changes, so a remember key wouldn't see new lyrics.
+                        val background = lineBackgrounds.getOrNull(index)
+                            ?.takeIf { bg -> bg.any { it.second.isNotBlank() } }
+
                         YosWrapper {
                             LyricItem(
+                                // Placement offset rather than a graphicsLayer translation:
+                                // Compose recycles layers, and a recycled layer that kept this
+                                // translation left some main lines drawn over their background
+                                // line.
+                                modifier = Modifier.offset {
+                                    IntOffset(
+                                        0,
+                                        wave.offsetFor(index, wave.frameNanos.longValue).roundToInt()
+                                    )
+                                },
                                 isCurrentLambda = {
                                     isCurrent.value
                                 },
@@ -423,13 +476,14 @@ fun YosLyricView(
                                     isTop.value
                                 },
                                 mainLyric = lines.dropLast(1),
-                                translation,
-                                if (isTtmlLyrics) translation != null else translationLambda(),
+                                background = background,
+                                translation = translation,
+                                showTranslation = if (isTtmlLyrics) translation != null else translationLambda(),
                                 //mainTextSize = uiConfig.mainTextSize,
                                 subTextSize = uiConfig.subTextSize,
                                 blur = { blur.value },
-                                mainTextBasicColor,
-                                subTextBasicColor,
+                                mainTextBasicColor = mainTextBasicColor,
+                                subTextBasicColor = subTextBasicColor,
                                 otherSide = otherSide,
                                 liveTimeLambda = liveTimeLambda,
                                 liveTimeActiveLambda = { liveTimeActive.value() },
@@ -450,96 +504,6 @@ fun YosLyricView(
                         }
                     }
 
-                    key(index) {
-                        YosWrapper {
-                            /*//println(mainLyricSide.value+":"+mainLyricSide.value.isNotBlank())
-                        if ((*//*(mainLyricSide.isBlank() && isCurrent.value && countdownPercent.value != 0f) || *//*mainLyricSide.value.isNotBlank())) {
-                                val offset = animateDpAsState(
-                                    targetValue = if (index <= currentLyricIndex.value || !showStateAnimation.value) 0.dp else 6.18.dp * (index - (nowFirst.value / 2)),
-                                    animationSpec = spring(
-                                        stiffness = 70f,
-                                        dampingRatio = 0.8f,
-                                        visibilityThreshold = 0.001.dp
-                                    )
-                                )
-                                Spacer(modifier = Modifier.height(offset.value))
-                            }*/
-
-                            //val nowFirst = remember(index) { derivedStateOf { scrollState.firstVisibleItemIndex } }
-
-                            //val visibleItems = remember(index) { derivedStateOf { scrollState.layoutInfo.visibleItemsInfo } }
-
-                            //val targetItem = visibleItems.value.find { it.index == currentLyricIndex.intValue /** 2*/ + 1 }
-
-
-                            val show = remember(index) {
-                                derivedStateOf { !isLyricEmpty.value || isCurrent.value }
-                            }
-
-                            val thisTargetHeight = remember(index) {
-                                mutableStateOf(space)
-                            }
-
-                            val lineDensity = LocalDensity.current.density
-                            YosWrapper {
-                                LaunchedEffect(focusedLyricAnchorIndex.value) {
-                                    // Read here instead of in composition: the distance changes on
-                                    // every scroll frame, which used to recompose every line. The
-                                    // effect starts in the frame the anchor changes, before
-                                    // animateScrollBy moves anything, so it sees the same value.
-                                    // Same conversion as Float.toDp().
-                                    val thisScrollDistance = if (targetItem.value != null) {
-                                        ((scrollDistance.value / (visibleItems.value.size)) / lineDensity).dp
-                                    } else {
-                                        0.dp
-                                    }
-                                    if (visibleItems.value.isEmpty()) {
-                                        //println(mainLyric.value.text+" 未设置")
-                                        return@LaunchedEffect
-                                    }
-                                    //println(mainLyric.value.text+" "+(index >= focusedLyricAnchorIndex.value && showStateAnimation.value && show.value))
-                                    if (index >= focusedLyricAnchorIndex.value - 1 && showStateAnimation.value && show.value) {
-                                        val weight =
-                                            (1f - ((index - (nowFirst.value)) / visibleItems.value.size))
-                                        delay((550 * (1f - weight)).toLong())
-                                        thisTargetHeight.value =
-                                            (thisScrollDistance * weight).plus(space)
-                                        delay(
-                                            ((550 / 1.95f) * weight).toLong()
-                                        )
-                                        thisTargetHeight.value = space
-                                    } else if (show.value) {
-                                        thisTargetHeight.value = space
-                                    } else {
-                                        thisTargetHeight.value = 0.dp
-                                    }
-                                }
-                            }
-
-                            val offset = animateDpAsState(
-                                targetValue = thisTargetHeight.value,
-                                animationSpec = if (thisTargetHeight.value == 0.dp || thisTargetHeight.value == space/*16.dp || thisTargetHeight.value == 5.dp*/) {
-                                    spring(
-                                        stiffness = 105F,
-                                        dampingRatio = /*0.85f*/ 1f,
-                                        visibilityThreshold = 0.0001.dp
-                                    )
-                                    //tween(durationMillis = 510, easing = yosEasing)
-                                } else {
-                                    tween(
-                                        durationMillis = 550,
-                                        easing = yosEasing
-                                    )
-                                }
-                            )
-
-                            YosWrapper {
-                                Spacer(modifier = Modifier.animatedHeight { offset.value })
-                            }
-                        }
-                    }
-
-
                 }
                 blankSpacer()
                 item("extra_blank") {
@@ -557,7 +521,7 @@ fun YosLyricView(
                             try {
                                 if (focusedLyricAnchorIndex.value - 1 < 0) false
                                 else (
-                                        (lrcEntries[(focusedLyricAnchorIndex.value - 1)][1].second.isBlank())
+                                        (lrcEntries[(focusedLyricAnchorIndex.value - 1)].all { it.second.isBlank() })
                                         /*&&
                                         (lrcEntries[(currentLyricIndex.intValue).coerceAtLeast(
                                             0
@@ -573,15 +537,14 @@ fun YosLyricView(
                         }
 
                         if (targetItem.value != null /*|| lifecycleState.value.isAtLeast(Lifecycle.State.RESUMED)*/) {
-                            scrollState.animateScrollBy(
-                                scrollDistance.value,
-                                animationSpec = tween(
-                                    durationMillis = 550,
-                                    //delayMillis = 15,
-                                    easing = yosEasing
-                                )
-                            )
+                            val now = withFrameNanos { it }
+                            // The layout already reflects the scroll applied so far; take out
+                            // what earlier waves still owe so they aren't counted twice.
+                            val distance = scrollDistance.value - wave.remainingScroll()
+                            wave.start(distance, focusedLyricAnchorIndex.value, now)
+                            waveGeneration.intValue++
                         } else {
+                            wave.clear()
                             scrollState.animateScrollToItem(
                                 index = (focusedLyricAnchorIndex.value
                                         /** 2*/
@@ -635,26 +598,35 @@ fun Float.toDp(): Dp {
     return (this / density.density).dp
 }
 
+/**
+ * Measures [text] as one paragraph and sizes itself to the text's visual bounds.
+ *
+ * The paragraph direction comes from the text ([isRtl]) and the alignment is absolute
+ * ([alignRight]), so Arabic or Hebrew lines are shaped and measured as RTL and don't depend on
+ * the app's locale. [draw] gets the layout and the offset to draw it at so its visible part
+ * starts at x = 0.
+ */
 @Composable
-private fun LazyItemScope.Line(
-    lines: List<Pair<Float, String>>,
+private fun Line(
+    text: String,
     style: TextStyle,
+    isRtl: Boolean,
+    alignRight: Boolean,
     measurer: TextMeasurer,
     modifier: Modifier,
     viewAlign: Alignment.Horizontal,
-    draw: CacheDrawScope.(Constraints, TextLayoutResult) -> DrawResult
+    draw: CacheDrawScope.(TextLayoutResult, Offset) -> DrawResult
 ) =
     YosWrapper {
-        val styledString = remember(style, lines) {
-            buildString {
-                lines.forEach { char ->
-                    if (char.second.isNotEmpty()) {
-                        append(char.second)
-                    }
-                }
-            }
+        val lineStyle = remember(style, isRtl, alignRight) {
+            style.copy(
+                textAlign = if (alignRight) TextAlign.Right else TextAlign.Left,
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr
+            )
         }
 
+        // Written during measure, read while drawing, so a new layout rebuilds the draw cache.
+        val measured = remember { mutableStateOf<MeasuredLine?>(null) }
 
         Column(
             horizontalAlignment = viewAlign,
@@ -664,11 +636,21 @@ private fun LazyItemScope.Line(
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
         ) {
-            SubcomposeLayout(modifier = modifier) { constraints ->
-
+            // The line has no child content, so a plain Layout that measures the text is
+            // enough; SubcomposeLayout only added a subcomposition per line.
+            Layout(
+                modifier = modifier.drawWithCache {
+                    val line = measured.value
+                    if (line == null) {
+                        onDrawWithContent { }
+                    } else {
+                        draw(line.layout, line.origin)
+                    }
+                }
+            ) { _, constraints ->
                 val measureResult = measurer.measure(
-                    text = styledString,
-                    style = style,
+                    text = text,
+                    style = lineStyle,
                     constraints = Constraints(
                         minWidth = 0,
                         maxWidth = constraints.maxWidth,
@@ -676,44 +658,179 @@ private fun LazyItemScope.Line(
                     layoutDirection = LayoutDirection.Ltr
                 )
 
-                val height = (style.lineHeight * measureResult.lineCount)
+                val height = (lineStyle.lineHeight * measureResult.lineCount).roundToPx()
 
-                val width = runCatching {
-                    (0 until measureResult.lineCount).maxOf {
-                        measureResult.getBoundingBox(
-                            measureResult.getLineEnd(it, visibleEnd = true) - 1
-                        ).right
-                    }
-                }.getOrDefault(constraints.maxWidth.toFloat())
-
-                val content = subcompose(lines) {
-                    Spacer(
-                        Modifier
-                            .fillMaxSize()
-                            .drawWithCache { draw(constraints, measureResult) }
-                    )
-                }.first()
-
-
-                val placeable = content.measure(
-                    Constraints.fixed(width.roundToInt(), height.roundToPx())
-                )
-
-                layout(placeable.width, placeable.height) {
-                    placeable.place(0, 0)
+                // Visual extent of the lines. For RTL text the last logical character is the
+                // leftmost glyph, so measuring up to it (as before) cut lines short.
+                var left = Float.POSITIVE_INFINITY
+                var right = Float.NEGATIVE_INFINITY
+                for (line in 0 until measureResult.lineCount) {
+                    left = minOf(left, measureResult.getLineLeft(line))
+                    right = maxOf(right, measureResult.getLineRight(line))
                 }
+                if (left > right) {
+                    left = 0f
+                    right = 0f
+                }
+                val width = ceil(right - left).toInt().coerceIn(0, constraints.maxWidth)
+
+                val line = MeasuredLine(measureResult, Offset(-left, 0f))
+                // Not observed: reading the state here would make every write schedule
+                // another measure.
+                Snapshot.withoutReadObservation {
+                    if (measured.value != line) measured.value = line
+                }
+
+                layout(
+                    constraints.constrainWidth(width),
+                    constraints.constrainHeight(height)
+                ) {}
             }
         }
     }
 
 val easing: Easing = EaseInOutQuad
 
+/**
+ * One lyric line, word-synced or not. [segments] is (begin, "") followed by one (end, text)
+ * pair per word. Used for the main line and for the background-vocal line under it.
+ */
+@Composable
+private fun SyllableLine(
+    segments: List<Pair<Float, String>>,
+    style: TextStyle,
+    isRtl: Boolean,
+    alignRight: Boolean,
+    viewAlign: Alignment.Horizontal,
+    measurer: TextMeasurer,
+    isCurrentLambda: () -> Boolean,
+    liveTime: () -> Int,
+    /** Non-current word-synced lines show as sung once the clock passes this time. */
+    highlightAfter: Float,
+    modifier: Modifier
+) {
+    val focusedColor = Color(0xFFFFFFFF)
+    val unfocusedColor = Color(0x2EFFFFFF)
+    val focusedSolidBrush = SolidColor(focusedColor)
+    val unfocusedSolidBrush = SolidColor(unfocusedColor)
+
+    val text = remember(segments) { YosLyricText.lineText(segments) }
+    val isLineSynced = remember(segments) {
+        segments.all { it.first == segments.firstOrNull()?.first }
+    }
+    val showHighLight = remember(segments, highlightAfter) {
+        derivedStateOf { isLineSynced || liveTime() >= highlightAfter }
+    }
+
+    Line(
+        text = text,
+        style = style,
+        isRtl = isRtl,
+        alignRight = alignRight,
+        measurer = measurer,
+        modifier = modifier,
+        viewAlign = viewAlign
+    ) { measureResult, origin ->
+        if (isLineSynced) {
+            // 当不是逐字时
+            // 不论情况全高亮
+            return@Line onDrawWithContent {
+                drawText(
+                    textLayoutResult = measureResult,
+                    color = focusedColor,
+                    topLeft = origin
+                )
+            }
+        }
+
+        if (!isCurrentLambda()) {
+            // 是逐字 但不是当前行
+            // 是否已播放完？
+            return@Line if (showHighLight.value) {
+                onDrawWithContent {
+                    drawText(
+                        textLayoutResult = measureResult,
+                        color = focusedColor,
+                        topLeft = origin - Offset(0F, WordLiftPx)
+                    )
+                }
+            } else {
+                onDrawWithContent {
+                    drawText(
+                        textLayoutResult = measureResult,
+                        color = unfocusedColor,
+                        topLeft = origin
+                    )
+                }
+            }
+        }
+
+        // 以下为逐字处理
+        // The whole line is laid out once and drawn as shaped text; each word is drawn by
+        // clipping that layout to the word's bounds. Drawing characters one by one broke
+        // Arabic letter joining and RTL order. Geometry is built here once per layout;
+        // anything that depends on the clock is computed while drawing.
+        val words = buildWordGeometry(measureResult, segments)
+        val fadePx = WordFadeWidth.toPx()
+
+        onDrawBehind {
+            val now = liveTime().toFloat()
+            words.fastForEach { word ->
+                val duration = word.endTime - word.startTime
+                val progress = if (duration <= 0f) {
+                    if (now >= word.endTime) 1f else 0f
+                } else {
+                    ((now - word.startTime) / duration).coerceIn(0f, 1f)
+                }
+                val lift = WordLiftPx * easing.transform(progress)
+                val topLeft = origin - Offset(0f, lift)
+
+                word.pieces.fastForEach { piece ->
+                    val span = piece.toFraction - piece.fromFraction
+                    val local = if (span <= 0f) {
+                        if (progress >= piece.toFraction) 1f else 0f
+                    } else {
+                        ((progress - piece.fromFraction) / span).coerceIn(0f, 1f)
+                    }
+                    val brush = when {
+                        local <= 0f -> unfocusedSolidBrush
+                        local >= 1f -> focusedSolidBrush
+                        else -> sweepBrush(piece, local, fadePx, focusedColor, unfocusedColor)
+                    }
+                    // Piece bounds are in layout coordinates; shift them to where the
+                    // layout is drawn.
+                    clipRect(
+                        left = piece.clipLeft + origin.x,
+                        // The clip moves up with the lifted text, so a lifted word on a
+                        // wrapped line neither loses its top nor catches the line below.
+                        top = piece.clipTop - lift,
+                        right = piece.clipRight + origin.x,
+                        bottom = piece.clipBottom - lift
+                    ) {
+                        // alpha = 1f is needed: with the default (NaN) a gradient brush keeps
+                        // the alpha the shared text paint got from the last solid-color draw,
+                        // so a word mid-sweep drew dimmer than the unsung words around it.
+                        drawText(
+                            textLayoutResult = measureResult,
+                            brush = brush,
+                            topLeft = topLeft,
+                            alpha = 1f
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun LazyItemScope.LyricItem(
+    modifier: Modifier = Modifier,
     isCurrentLambda: () -> Boolean,
     isTopLambda: () -> Boolean,
     mainLyric: List<Pair<Float, String>>,
+    background: List<Pair<Float, String>>? = null,
     translation: String?,
     showTranslation: Boolean,
     //mainTextSize: Int,
@@ -730,15 +847,11 @@ fun LazyItemScope.LyricItem(
     liveTimeActiveLambda: () -> Boolean = { true },
     onClick: () -> Unit
 ) {
-    val viewAlign = if (otherSide) Alignment.End else Alignment.Start
-
-    val focusedColor = Color(0xFFFFFFFF)
-    val unfocusedColor = Color(0x2EFFFFFF)
-    //Color(0x33FFFFFF)
-
-    //val focusedSolidBrush = SolidColor(focusedColor)
-
-    val unfocusedSolidBrush = SolidColor(unfocusedColor)
+    // Lines follow their text direction: RTL lyrics sit on the right, LTR on the left, and a
+    // duet's second voice (otherSide) takes the opposite side.
+    val isRtlText = remember(mainLyric) { YosLyricText.isRtl(YosLyricText.lineText(mainLyric)) }
+    val alignRight = isRtlText != otherSide
+    val viewAlign = if (alignRight) AbsoluteAlignment.Right else AbsoluteAlignment.Left
 
     val isNotOneByOne = rememberSaveable(mainLyric) {
         mutableStateOf(
@@ -747,12 +860,25 @@ fun LazyItemScope.LyricItem(
 
     }
 
+    // The background line follows the main line: it is word-synced only when the main line is.
+    // In a line-timed file, a timed background span would otherwise sweep as one word and stay
+    // fully lit after its line has passed.
+    val backgroundSegments = remember(background, mainLyric) {
+        when {
+            background == null -> null
+            isNotOneByOne.value -> background.map { background.first().first to it.second }
+            else -> background
+        }
+    }
+    val backgroundIsWordSynced = backgroundSegments != null &&
+        backgroundSegments.any { it.first != backgroundSegments.first().first }
+
     val liveTime = remember(mainLyric) { mutableIntStateOf(liveTimeLambda()) }
 
     YosWrapper {
-        val launch = remember(mainLyric) {
+        val launch = remember(mainLyric, backgroundIsWordSynced) {
             derivedStateOf {
-                isLyricEmpty() || !isNotOneByOne.value
+                isLyricEmpty() || !isNotOneByOne.value || backgroundIsWordSynced
             }
         }
         if (launch.value) {
@@ -768,11 +894,11 @@ fun LazyItemScope.LyricItem(
 
     YosWrapper {
         Column(
-            Modifier
+            modifier
                 .padding(horizontal = 9.dp),
             horizontalAlignment = viewAlign
         ) {
-            val otherSideAnimate = if (otherSide) {
+            val otherSideAnimate = if (alignRight) {
                 TransformOrigin(1f, 0.25f)
             } else {
                 TransformOrigin(0f, 0.25f)
@@ -780,7 +906,7 @@ fun LazyItemScope.LyricItem(
             //println("重组：倒计时 "+ mainLyric.isBlank()+ " "+ isCurrentLambda() + " " + (progress() != 0f))
 
             val otherSideTransformOrigin =
-                if (otherSide) TransformOrigin(
+                if (alignRight) TransformOrigin(
                     1f,
                     0.5f
                 ) else TransformOrigin(
@@ -805,10 +931,10 @@ fun LazyItemScope.LyricItem(
                 animationSpec = if (isCurrentLambda()) tweenSpecWithDelay else tweenSpecWithoutDelay
             )
 
-            val cardPadding = if (otherSide) {
-                Modifier.padding(start = 28.dp)
+            val cardPadding = if (alignRight) {
+                Modifier.absolutePadding(left = 28.dp)
             } else {
-                Modifier.padding(end = 28.dp)
+                Modifier.absolutePadding(right = 28.dp)
             }
 
             if (isLyricEmpty()) {
@@ -912,7 +1038,7 @@ fun LazyItemScope.LyricItem(
                                     .fillMaxWidth(),
                                 horizontalAlignment = viewAlign
                             ) {
-                                val textAlign = if (otherSide) TextAlign.End else TextAlign.Start
+                                val textAlign = if (alignRight) TextAlign.Right else TextAlign.Left
 
                                 val alphaTweenSpecWithDelay: AnimationSpec<Float> =
                                     remember(mainLyric) {
@@ -932,12 +1058,14 @@ fun LazyItemScope.LyricItem(
                                         )
                                     }
 
-                                YosWrapper {
-                                    val thisAlphaAnimated = animateFloatAsState(
-                                        targetValue = if (isCurrentLambda()) /*0.78f*/ 1f else 0.14f,
-                                        animationSpec = if (isCurrentLambda()) alphaTweenSpecWithDelay else alphaTweenSpecWithoutDelay
-                                    )
+                                val thisAlphaAnimated = animateFloatAsState(
+                                    targetValue = if (isCurrentLambda()) /*0.78f*/ 1f else 0.14f,
+                                    animationSpec = if (isCurrentLambda()) alphaTweenSpecWithDelay else alphaTweenSpecWithoutDelay
+                                )
 
+                                val clickSource = remember { MutableInteractionSource() }
+
+                                YosWrapper {
                                     val thisAlpha = remember(mainLyric) {
                                         derivedStateOf {
                                             if (isNotOneByOne.value) {
@@ -948,38 +1076,36 @@ fun LazyItemScope.LyricItem(
                                         }
                                     }
 
-                                    val otherSidePadding = remember(mainLyric) {
-                                        derivedStateOf {
-                                            if (otherSide) {
-                                                Modifier.padding(
-                                                    start = 20.dp,
-                                                    end = if (mainLyric.last().second.endsWith("：")) 3.dp else 20.dp
-                                                )
-                                            } else {
-                                                Modifier.padding(
-                                                    start = 20.dp,
-                                                    end = 20.dp
-                                                )
-                                            }
+                                    val otherSidePadding = remember(mainLyric, alignRight) {
+                                        if (alignRight) {
+                                            Modifier.absolutePadding(
+                                                left = 20.dp,
+                                                right = if (mainLyric.last().second.endsWith("：")) 3.dp else 20.dp
+                                            )
+                                        } else {
+                                            Modifier.absolutePadding(
+                                                left = 20.dp,
+                                                right = 20.dp
+                                            )
                                         }
                                     }
 
-                                    val showHighLight = remember(mainLyric, translation) {
-                                        derivedStateOf {
-                                            if (isNotOneByOne.value) {
-                                                true
-                                            } else {
-                                                val highlightIndex = (mainLyric.size - if (translation != null && mainLyric.size >= 3) 3 else 1)
-                                                    .coerceIn(0, mainLyric.lastIndex)
-                                                liveTime.intValue >= mainLyric[highlightIndex].first
-                                            }
-                                        }
+                                    val highlightAfter = remember(mainLyric, translation) {
+                                        val highlightIndex = (mainLyric.size - if (translation != null && mainLyric.size >= 3) 3 else 1)
+                                            .coerceIn(0, mainLyric.lastIndex)
+                                        mainLyric[highlightIndex].first
                                     }
 
-                                    Line(
-                                        lines = mainLyric,
-                                        style = if (otherSide) MainTextStyle.copy(textAlign = TextAlign.End) else MainTextStyle,
+                                    SyllableLine(
+                                        segments = mainLyric,
+                                        style = MainTextStyle,
+                                        isRtl = isRtlText,
+                                        alignRight = alignRight,
+                                        viewAlign = viewAlign,
                                         measurer = measurer,
+                                        isCurrentLambda = isCurrentLambda,
+                                        liveTime = { liveTime.intValue },
+                                        highlightAfter = highlightAfter,
                                         modifier = Modifier
                                             .graphicsLayer {
                                                 this.alpha = thisAlpha.value
@@ -987,158 +1113,69 @@ fun LazyItemScope.LyricItem(
                                                     CompositingStrategy.ModulateAlpha
                                             }
                                             .padding(vertical = 4.dp)
-                                            .then(otherSidePadding.value)
+                                            .then(otherSidePadding)
                                             .clickable(
                                                 indication = null,
-                                                interactionSource = remember { MutableInteractionSource() }
+                                                interactionSource = clickSource
                                             ) {
                                                 onClick()
-                                            },
-                                        viewAlign = viewAlign
-                                    ) { parentConstraints, measureResult ->
+                                            }
+                                    )
+                                }
 
-
-                                        if (isNotOneByOne.value) {
-                                            // 当不是逐字时
-                                            // 不论情况全高亮
-                                            return@Line onDrawWithContent {
-                                                drawText(
-                                                    textLayoutResult = measureResult,
-                                                    color = focusedColor
-                                                )
+                                if (background != null) {
+                                    YosWrapper {
+                                        // Background vocals: a smaller line under the main one
+                                        // with its own word timing, as Apple Music shows them.
+                                        val backgroundIsRtl = remember(background) {
+                                            YosLyricText.isRtl(YosLyricText.lineText(background))
+                                        }
+                                        // A word-synced background colors its own words; any
+                                        // other background dims with the line, like a
+                                        // line-synced main line.
+                                        val backgroundAlpha = remember(background, backgroundIsWordSynced) {
+                                            derivedStateOf {
+                                                if (backgroundIsWordSynced) 1f else thisAlphaAnimated.value
                                             }
                                         }
-
-                                        if (!isCurrentLambda()) {
-                                            // 是逐字 但不是当前行
-                                            // 是否已播放完？
-                                            if (showHighLight.value) {
-                                                // 高亮
-                                                return@Line onDrawWithContent {
-                                                    drawText(
-                                                        textLayoutResult = measureResult,
-                                                        color = focusedColor,
-                                                        topLeft = Offset(0F, -4F)
-                                                    )
-                                                }
-                                            } else {
-                                                // 不高亮
-                                                return@Line onDrawWithContent {
-                                                    drawText(
-                                                        textLayoutResult = measureResult,
-                                                        color = unfocusedColor
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // 以下为逐字处理
-                                        // Glyph layouts and positions only depend on the text and
-                                        // layout, so they are built once here. Everything that
-                                        // depends on liveTime is computed while drawing, so the
-                                        // cache isn't rebuilt on every clock tick.
-
-                                        val charStyle = if (otherSide) MainTextStyle.copy(
-                                            textAlign = TextAlign.End
-                                        ) else MainTextStyle
-                                        val totalLength = mainLyric.sumOf { it.second.length }
-
-                                        var sum = 0
-                                        var lastTime = mainLyric.first().first
-                                        val groupsToDraw = arrayListOf<DrawWordGroup>()
-
-                                        mainLyric.fastForEachIndexed { wordIndex, word ->
-                                            val thisWord = word.second
-
-                                            if (thisWord.isEmpty()) {
-                                                return@fastForEachIndexed
-                                            }
-
-                                            val averageTime = (word.first - lastTime) / thisWord.length
-
-                                            val thisWordGroupLastTime = if (wordIndex - 1 < 0) {
-                                                mainLyric.first().first
-                                            } else {
-                                                mainLyric[(wordIndex - 1)].first
-                                            }
-
-                                            val chars = ArrayList<DrawChar>(thisWord.length)
-                                            thisWord.forEach { char ->
-                                                val charWord = char.toString()
-
-                                                val layout = measurer.measure(
-                                                    text = charWord,
-                                                    style = charStyle,
-                                                    constraints = measureResult.layoutInput.constraints
-                                                )
-
-                                                chars += DrawChar(
-                                                    layout = layout,
-                                                    topLeft = measureResult.getBoundingBox(
-                                                        sum.coerceAtMost(totalLength - 1)
-                                                            .coerceAtLeast(0)
-                                                    ).topLeft,
-                                                    startTime = lastTime,
-                                                    averageTime = averageTime
-                                                )
-                                                sum += charWord.length
-                                                lastTime += averageTime
-                                            }
-
-                                            groupsToDraw += DrawWordGroup(
-                                                startTime = thisWordGroupLastTime,
-                                                endTime = word.first,
-                                                isSpace = thisWord == " ",
-                                                chars = chars
+                                        val backgroundStyle = remember(MainTextStyle) {
+                                            MainTextStyle.copy(
+                                                fontSize = BackgroundFontSize,
+                                                lineHeight = BackgroundLineHeight
                                             )
                                         }
 
-                                        onDrawBehind {
-                                            val now = liveTime.intValue
-                                            groupsToDraw.fastForEach { group ->
-                                                val groupPercent =
-                                                    if ((group.endTime - group.startTime) == 0f) {
-                                                        0f
-                                                    } else {
-                                                        ((now - group.startTime).coerceAtLeast(
-                                                            0f
-                                                        ) / (group.endTime - group.startTime)).coerceIn(
-                                                            0f,
-                                                            1f
-                                                        )
-                                                    }
-                                                val easedPercent = easing.transform(groupPercent.coerceIn(
-                                                    0f,
-                                                    1f
-                                                ))
-                                                val topLeftWeight = 4 * easedPercent
-
-                                                group.chars.fastForEach { c ->
-                                                    val brush = if (group.isSpace) {
-                                                        unfocusedSolidBrush
-                                                    } else {
-                                                        wordBrush(
-                                                            px = 0.3f,
-                                                            percent = (now - c.startTime) / c.averageTime,
-                                                            focusedColor = focusedColor,
-                                                            unfocusedColor = unfocusedColor
-                                                        )
-                                                    }
-                                                    drawText(
-                                                        textLayoutResult = c.layout,
-                                                        topLeft = c.topLeft.minus(
-                                                            Offset(
-                                                                0F,
-                                                                topLeftWeight
-                                                            )
-                                                        ),
-                                                        brush = brush
-                                                    )
+                                        SyllableLine(
+                                            segments = backgroundSegments ?: background,
+                                            style = backgroundStyle,
+                                            isRtl = backgroundIsRtl,
+                                            // The block sits on the main line's side; wrapped
+                                            // lines of a background in the other direction
+                                            // follow its own direction.
+                                            alignRight = if (backgroundIsRtl == isRtlText) alignRight else backgroundIsRtl,
+                                            viewAlign = viewAlign,
+                                            measurer = measurer,
+                                            isCurrentLambda = isCurrentLambda,
+                                            liveTime = { liveTime.intValue },
+                                            highlightAfter = background.last().first,
+                                            modifier = Modifier
+                                                .graphicsLayer {
+                                                    this.alpha = backgroundAlpha.value
+                                                    compositingStrategy =
+                                                        CompositingStrategy.ModulateAlpha
                                                 }
-                                            }
-                                        }
+                                                .padding(top = 2.dp, bottom = 4.dp)
+                                                .absolutePadding(left = 20.dp, right = 20.dp)
+                                                .clickable(
+                                                    indication = null,
+                                                    interactionSource = clickSource
+                                                ) {
+                                                    onClick()
+                                                }
+                                        )
                                     }
                                 }
+
                                 YosWrapper {
                                     AnimatedVisibility(showTranslation && translation != null) {
                                         translation?.let {
@@ -1146,18 +1183,6 @@ fun LazyItemScope.LyricItem(
                                                 targetValue = if (isCurrentLambda()) 0.5f else 0.14f,
                                                 animationSpec = if (isCurrentLambda()) alphaTweenSpecWithDelay else alphaTweenSpecWithoutDelay
                                             )
-
-                                            val translationOtherSidePadding = if (otherSide) {
-                                                Modifier.padding(
-                                                    start = 20.dp,
-                                                    end = 20.dp
-                                                )
-                                            } else {
-                                                Modifier.padding(
-                                                    start = 20.dp,
-                                                    end = 20.dp
-                                                )
-                                            }
 
                                             Text(
                                                 text = it,
@@ -1171,7 +1196,7 @@ fun LazyItemScope.LyricItem(
                                                         compositingStrategy =
                                                             CompositingStrategy.ModulateAlpha
                                                     }
-                                                    .then(translationOtherSidePadding)
+                                                    .absolutePadding(left = 20.dp, right = 20.dp)
                                                     .padding(top = 5.dp),
                                                 lineHeight = (subTextSize + 5).sp,
                                                 letterSpacing = 0.3.sp,
@@ -1295,50 +1320,167 @@ val MainTextStyle = TextStyle(
     )
 )
 
-private class DrawChar(
-    val layout: TextLayoutResult,
-    /** Bounding-box top-left before the time-based lift is applied. */
-    val topLeft: Offset,
-    val startTime: Float,
-    val averageTime: Float
+/** Raise of a word once it has been sung, in px (unchanged from the per-character renderer). */
+private const val WordLiftPx = 4f
+
+/** Width of the soft edge between sung and unsung text. */
+private val WordFadeWidth = 10.dp
+
+private val BackgroundFontSize = 19.sp
+private val BackgroundLineHeight = 27.5.sp
+
+/** A measured lyric line and the offset that puts its leftmost glyph at x = 0. */
+private data class MeasuredLine(val layout: TextLayoutResult, val origin: Offset)
+
+/**
+ * Part of a word on one visual line. Bounds are in text-layout coordinates; the clip edges are
+ * pushed out on the outside of a line so glyph overhangs at line ends aren't cut.
+ */
+private class WordPiece(
+    val left: Float,
+    val right: Float,
+    val isRtl: Boolean,
+    val clipLeft: Float,
+    val clipTop: Float,
+    val clipRight: Float,
+    val clipBottom: Float,
+    /** Share of the word's progress this piece covers, in logical order. */
+    val fromFraction: Float,
+    val toFraction: Float
 )
 
-private class DrawWordGroup(
+private class WordGeometry(
     val startTime: Float,
     val endTime: Float,
-    val isSpace: Boolean,
-    val chars: List<DrawChar>
+    val pieces: List<WordPiece>
 )
 
-private fun wordBrush(
-    px: Float,
-    percent: Float,
+private const val ClipOutside = 100_000f
+
+/** How close two character boxes must be, in px, to count as touching. */
+private const val PieceTouchSlop = 0.5f
+
+/**
+ * Splits each timed word of [segments] into per-line pieces with visual bounds taken from the
+ * shaped [layout], so highlighting works for RTL and mixed-direction text.
+ */
+private fun buildWordGeometry(
+    layout: TextLayoutResult,
+    segments: List<Pair<Float, String>>
+): List<WordGeometry> {
+    class RawPiece(val line: Int, val left: Float, val right: Float, val isRtl: Boolean)
+    class RawWord(val startTime: Float, val endTime: Float, val pieces: List<RawPiece>)
+
+    val textLength = layout.layoutInput.text.length
+    val rawWords = ArrayList<RawWord>()
+    var offset = 0
+    segments.fastForEachIndexed { index, segment ->
+        val length = segment.second.length
+        if (length == 0) return@fastForEachIndexed
+        val start = offset
+        val end = (offset + length).coerceAtMost(textLength)
+        offset += length
+
+        // A piece is a run of characters that sit next to each other on one visual line in one
+        // direction. In mixed-direction text a word's characters (its leading space, say) can
+        // land on the far side of another run; one box around them all would cover that run too.
+        val pieces = ArrayList<RawPiece>(1)
+        var pieceLine = -1
+        var pieceRtl = false
+        var left = 0f
+        var right = 0f
+        for (charIndex in start until end) {
+            val box = layout.getBoundingBox(charIndex)
+            if (box.width <= 0f) continue
+            val line = layout.getLineForOffset(charIndex)
+            val isRtl = layout.getBidiRunDirection(charIndex) == ResolvedTextDirection.Rtl
+            val joinsPiece = pieceLine == line && pieceRtl == isRtl &&
+                box.left <= right + PieceTouchSlop && box.right >= left - PieceTouchSlop
+            if (joinsPiece) {
+                left = minOf(left, box.left)
+                right = maxOf(right, box.right)
+            } else {
+                if (pieceLine >= 0) pieces += RawPiece(pieceLine, left, right, pieceRtl)
+                pieceLine = line
+                pieceRtl = isRtl
+                left = box.left
+                right = box.right
+            }
+        }
+        if (pieceLine >= 0) pieces += RawPiece(pieceLine, left, right, pieceRtl)
+
+        val previousTime = if (index == 0) segment.first else segments[index - 1].first
+        rawWords += RawWord(previousTime, segment.first, pieces)
+    }
+
+    // Outermost piece edges per visual line, so clips there can extend past the line.
+    val lineCount = layout.lineCount
+    val lineMinLeft = FloatArray(lineCount) { Float.POSITIVE_INFINITY }
+    val lineMaxRight = FloatArray(lineCount) { Float.NEGATIVE_INFINITY }
+    rawWords.fastForEach { word ->
+        word.pieces.fastForEach { piece ->
+            lineMinLeft[piece.line] = minOf(lineMinLeft[piece.line], piece.left)
+            lineMaxRight[piece.line] = maxOf(lineMaxRight[piece.line], piece.right)
+        }
+    }
+
+    return rawWords.map { word ->
+        val totalWidth = word.pieces.sumOf { (it.right - it.left).toDouble() }.toFloat()
+        var consumed = 0f
+        WordGeometry(
+            startTime = word.startTime,
+            endTime = word.endTime,
+            pieces = word.pieces.map { piece ->
+                val width = piece.right - piece.left
+                val from = if (totalWidth > 0f) consumed / totalWidth else 0f
+                consumed += width
+                val to = if (totalWidth > 0f) consumed / totalWidth else 1f
+                WordPiece(
+                    left = piece.left,
+                    right = piece.right,
+                    isRtl = piece.isRtl,
+                    clipLeft = if (piece.left <= lineMinLeft[piece.line]) -ClipOutside else piece.left,
+                    clipTop = if (piece.line == 0) -ClipOutside else layout.getLineTop(piece.line),
+                    clipRight = if (piece.right >= lineMaxRight[piece.line]) ClipOutside else piece.right,
+                    clipBottom = if (piece.line == lineCount - 1) ClipOutside else layout.getLineBottom(piece.line),
+                    fromFraction = from,
+                    toFraction = to
+                )
+            }
+        )
+    }
+}
+
+/**
+ * Gradient for a word piece that is partly sung: sung color behind the edge and unsung ahead of
+ * it, sweeping right to left for RTL runs. Coordinates are in text-layout space, which is what
+ * drawText uses for the brush.
+ */
+private fun sweepBrush(
+    piece: WordPiece,
+    progress: Float,
+    fadePx: Float,
     focusedColor: Color,
     unfocusedColor: Color
 ): Brush {
-    val beforeColor = if (percent <= -0.5f) {
-        unfocusedColor
+    val width = piece.right - piece.left
+    val fade = minOf(fadePx, width / 2f).coerceAtLeast(0.5f)
+    val travel = width + fade * 2f
+    return if (piece.isRtl) {
+        val edge = piece.right + fade - travel * progress
+        Brush.horizontalGradient(
+            colors = listOf(focusedColor, unfocusedColor),
+            startX = edge + fade,
+            endX = edge - fade
+        )
     } else {
-        focusedColor
+        val edge = piece.left - fade + travel * progress
+        Brush.horizontalGradient(
+            colors = listOf(focusedColor, unfocusedColor),
+            startX = edge - fade,
+            endX = edge + fade
+        )
     }
-
-    val afterColor = if (percent >= 1f) {
-        focusedColor
-    } else {
-        unfocusedColor
-    }
-    return Brush.horizontalGradient(
-        0f to beforeColor,
-        (percent - px).coerceIn(
-            0f,
-            1f
-        ) to beforeColor,
-        (percent + px).coerceIn(
-            0f,
-            1f
-        ) to afterColor/*,
-        1f to afterColor*/
-    )
 }
 
 /**
@@ -1364,22 +1506,3 @@ private suspend fun pumpLiveTime(active: () -> Boolean, update: () -> Unit) {
 }
 
 private const val HiddenLiveTimeIntervalMillis = 250L
-
-/** Same layout as Modifier.height(height()), but [height] is read during layout. */
-private fun Modifier.animatedHeight(height: () -> Dp): Modifier =
-    this.layout { measurable, constraints ->
-        val heightPx = height().roundToPx().coerceAtLeast(0)
-        val wrappedConstraints = constraints.constrain(
-            Constraints(
-                minWidth = 0,
-                maxWidth = Constraints.Infinity,
-                minHeight = heightPx,
-                maxHeight = heightPx
-            )
-        )
-        val placeable = measurable.measure(wrappedConstraints)
-        layout(placeable.width, placeable.height) {
-            placeable.placeRelative(0, 0)
-        }
-    }
-
