@@ -124,7 +124,12 @@
     <string name="settings_performance_ui_basic">Basic</string>
     <string name="settings_performance_ui_blur_effect_desc">Blur effect of the toolbar, which may cause performance issues.</string>
     <string name="settings_performance_ui_blur_effect_title">Toolbar Blur</string>
-    <string name="settings_performance_lyric_style_font_weight_desc">The application needs to be restarted for the settings to take effect.</string>
+    <string name="settings_performance_lyric_font">Font</string>
+    <string name="settings_performance_lyric_font_system">System</string>
+    <string name="settings_performance_lyric_font_choose">Choose File…</string>
+    <string name="settings_performance_lyric_font_desc">Choose any .ttf or .otf font on your device.</string>
+    <string name="settings_performance_lyric_font_arabic_desc">Arabic lyrics use Noto Sans Arabic unless the font has its own Arabic letters.</string>
+    <string name="settings_performance_lyric_font_invalid">That file isn\'t a font Flamingo can use.</string>
     <string name="playlist_shuffle_desc">Currently in shuffle play mode.</string>
     <string name="page_library_playlists_music_total">%d Songs</string>
     <string name="settings_performance_ui_nowplaying_background_effect">Background Dynamic Effect</string>

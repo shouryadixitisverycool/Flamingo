@@ -121,7 +121,12 @@
     <string name="settings_performance_ui_basic">基本</string>
     <string name="settings_performance_ui_blur_effect_desc">工具栏的模糊效果，可能导致性能问题。</string>
     <string name="settings_performance_ui_blur_effect_title">工具栏模糊</string>
-    <string name="settings_performance_lyric_style_font_weight_desc">设置后需要重启应用生效。</string>
+    <string name="settings_performance_lyric_font">字体</string>
+    <string name="settings_performance_lyric_font_system">系统</string>
+    <string name="settings_performance_lyric_font_choose">选择文件…</string>
+    <string name="settings_performance_lyric_font_desc">可选择设备中的任意 .ttf 或 .otf 字体。</string>
+    <string name="settings_performance_lyric_font_arabic_desc">若字体不含阿拉伯字母，阿拉伯语歌词将使用 Noto Sans Arabic 显示。</string>
+    <string name="settings_performance_lyric_font_invalid">该文件不是可用的字体。</string>
     <string name="playlist_shuffle_desc">当前正处于随机播放模式。</string>
     <string name="page_library_playlists_music_total">%d 首歌曲</string>
     <string name="settings_performance_ui_nowplaying_background_effect">背景动态效果</string>

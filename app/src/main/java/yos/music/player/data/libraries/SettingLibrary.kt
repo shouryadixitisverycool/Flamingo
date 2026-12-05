@@ -180,6 +180,17 @@ object SettingsLibrary {
     )
 
     /**
+     * Display name of the font file picked for lyrics, or "" for the system font.
+     * The file itself lives in [yos.music.player.ui.theme.LyricFonts].
+     */
+    @Stable
+    var LyricFontName by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_lyric_font_name",
+        initialValue = ""
+    )
+
+    /**
      * 歌词平衡行模式
      */
     @Stable

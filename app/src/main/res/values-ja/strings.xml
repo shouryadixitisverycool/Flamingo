@@ -122,7 +122,12 @@
     <string name="settings_performance_ui_basic">基本</string>
     <string name="settings_performance_ui_blur_effect_desc">ツールバーのぼかし効果、パフォーマンスに問題を引き起こす可能性があります。</string>
     <string name="settings_performance_ui_blur_effect_title">ツールバーのぼかし</string>
-    <string name="settings_performance_lyric_style_font_weight_desc">設定後、アプリを再起動する必要があります。</string>
+    <string name="settings_performance_lyric_font">フォント</string>
+    <string name="settings_performance_lyric_font_system">システム</string>
+    <string name="settings_performance_lyric_font_choose">ファイルを選択…</string>
+    <string name="settings_performance_lyric_font_desc">端末内の .ttf または .otf フォントを選べます。</string>
+    <string name="settings_performance_lyric_font_arabic_desc">アラビア語の歌詞は、フォントにアラビア文字がない場合 Noto Sans Arabic で表示されます。</string>
+    <string name="settings_performance_lyric_font_invalid">このファイルはフォントとして使用できません。</string>
     <string name="playlist_shuffle_desc">現在シャッフル再生モードです。</string>
     <string name="page_library_playlists_music_total">%d 曲</string>
     <string name="settings_performance_ui_nowplaying_background_effect">背景の動的効果</string>
