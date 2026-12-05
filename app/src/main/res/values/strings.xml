@@ -26,8 +26,14 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">Animated Album Covers</string>
-    <string name="settings_library_animated_album_covers_desc">Plays local album MP4s from the song directory’s anim folder. API downloads are stored in the app cache.</string>
     <string name="settings_library_animated_album_covers_use_api">Use API (requires internet)</string>
+    <string name="settings_library_animated_album_cover_quality">Cover Quality</string>
+    <string name="settings_library_animated_album_cover_quality_low">Low (%dp)</string>
+    <string name="settings_library_animated_album_cover_quality_medium">Medium (%dp)</string>
+    <string name="settings_library_animated_album_cover_quality_high">High (%dp)</string>
+    <string name="settings_library_animated_album_cover_cache_limit">Cache Limit</string>
+    <string name="settings_library_animated_album_cover_cache_limit_stream_only">Stream only</string>
+    <string name="settings_library_animated_album_cover_cache_limit_value">%d MB</string>
     <string name="settings_library_animated_album_cover_blacklist">Animated Cover Blacklist</string>
     <string name="settings_library_animated_album_cover_blacklist_placeholder">One album per line</string>
     <string name="settings_library_animated_album_cover_blacklist_hint">Enter one album name per line. Blacklisted albums never call the animated artwork API, but existing local MP4 files can still play.</string>
