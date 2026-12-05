@@ -521,7 +521,8 @@ fun NowPlaying(
                             onBackClick = {},
                             mainViewModel = mainViewModel,
                             mediaViewModel = mediaViewModel,
-                            topSpacer = Modifier.height(20.dp),
+                            topSpacing = 20.dp,
+                            topSpacingIncludesStatusBar = false,
                             fadeBottomEdge = true
                         )
                     },
@@ -1900,7 +1901,10 @@ private fun Lyric(
     mainViewModel: MainViewModel,
     mediaViewModel: MediaViewModel,
     onBackClick: () -> Unit,
-    topSpacer: Modifier = Modifier.statusBarsHeight(110.dp),
+    // Space above the lyrics. The phone layout adds the status bar height to it; the
+    // large-landscape pane already sits below the status bar.
+    topSpacing: Dp = 110.dp,
+    topSpacingIncludesStatusBar: Boolean = true,
     // Fade the last lines out instead of cutting them off. Used where nothing sits on top of
     // the bottom of the lyrics.
     fadeBottomEdge: Boolean = false
@@ -1913,7 +1917,13 @@ private fun Lyric(
             .fillMaxSize()
     ) {
         YosWrapper {
-            Spacer(modifier = topSpacer)
+            Spacer(
+                modifier = if (topSpacingIncludesStatusBar) {
+                    Modifier.statusBarsHeight(topSpacing)
+                } else {
+                    Modifier.height(topSpacing)
+                }
+            )
 
             YosLyricView(
                 //mediaViewModel = mediaViewModel,
