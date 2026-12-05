@@ -45,7 +45,9 @@ object AnimatedArtworkLibrary
     private const val MaximumExpectedStartOffsetMicroseconds = 500_000L
     private val bandwidthRegex = Regex("BANDWIDTH=(\\d+)")
     private val invalidFileNameCharacters = Regex("[\\\\/:*?\"<>|]")
-    private val nonLetterOrDigitCharacters = Regex("[^\\p{L}\\p{N}]")
+    // Marks stay: Devanagari, Thai, Arabic and Hebrew write vowels as combining marks, so
+    // dropping them would make different album names match.
+    private val nonNameCharacters = Regex("[^\\p{L}\\p{M}\\p{N}]")
     private val hlsMapUriRegex = Regex("URI=\"([^\"]+)\"")
     private val resolutionRegex = Regex("RESOLUTION=(\\d+)x(\\d+)")
     private val artworkMutexes = ConcurrentHashMap<String, Mutex>()
@@ -66,15 +68,26 @@ object AnimatedArtworkLibrary
 
     internal data class LocalArtworkCandidates(val square: List<File>, val tall: List<File>)
 
-    suspend fun resolveArtwork(context: Context, music: YosMediaItem): AnimatedArtwork? = withContext(Dispatchers.IO)
+    /**
+     * [preferTall] is true where a `.tall` video would play instead of the square one. Then the
+     * API isn't asked for a square video that would never be shown.
+     */
+    suspend fun resolveArtwork(context: Context, music: YosMediaItem, preferTall: Boolean): AnimatedArtwork? = withContext(Dispatchers.IO)
     {
         if (!SettingsLibrary.AnimatedAlbumCovers) {return@withContext null}
 
         val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
         val localCandidates = localArtworkCandidates(music, albumName)
+        val localSquareFile = localCandidates.square.firstOrNull { isPlayableVideoFile(it) }
+        // The nearest anim folder wins, so a per-album square video overrides a library-wide tall one.
         val tallArtworkFile = localCandidates.tall.firstOrNull { isPlayableVideoFile(it) }
-        val squareArtworkFile = localCandidates.square.firstOrNull { isPlayableVideoFile(it) }
-            ?: cachedOrDownloadedArtworkFile(context, music, albumName)
+            ?.takeUnless { localSquareFile != null && isInFartherAnimFolder(it, localSquareFile) }
+        val squareArtworkFile = when
+        {
+            localSquareFile != null -> localSquareFile
+            preferTall && tallArtworkFile != null -> null
+            else -> cachedOrDownloadedArtworkFile(context, music, albumName)
+        }
 
         if (squareArtworkFile == null && tallArtworkFile == null) {null}
         else {AnimatedArtwork(squareArtworkFile, tallArtworkFile)}
@@ -162,6 +175,18 @@ object AnimatedArtworkLibrary
         return artworkDirectories
     }
 
+    /**
+     * True when [artworkFile] sits in an `anim` folder further up the tree than [otherArtworkFile].
+     * All candidate folders lie on one path from the song up to the storage root, so the shorter
+     * folder path is the farther one.
+     */
+    internal fun isInFartherAnimFolder(artworkFile: File, otherArtworkFile: File): Boolean
+    {
+        val folderPath = artworkFile.absoluteFile.parent ?: return false
+        val otherFolderPath = otherArtworkFile.absoluteFile.parent ?: return false
+        return folderPath.length < otherFolderPath.length
+    }
+
     private fun isStorageRoot(directory: File): Boolean
     {
         val parentPath = directory.parentFile?.path ?: return true
@@ -172,7 +197,7 @@ object AnimatedArtworkLibrary
      * Returns files in one `anim` folder that belong to [albumName], best match first.
      *
      * An exact name (ignoring case and Unicode normalization) wins. After that, names match if
-     * they agree once everything but letters and digits is dropped. Android won't allow
+     * they agree once everything but letters, combining marks and digits is dropped. Android won't allow
      * `\ / : * ? " < > |` in file names, so a user with the album "Sunset Drive: Vol. 1" may
      * save "Sunset Drive_ Vol. 1.mp4", "Sunset Drive Vol. 1.mp4" or "Sunset Drive - Vol. 1.mp4".
      */
@@ -191,12 +216,15 @@ object AnimatedArtworkLibrary
 
                 val baseName = artworkFile.name.dropLast(extension.length + 1)
                 val isTallFile = baseName.endsWith(TallArtworkSuffix, ignoreCase = true)
-                if (isTallFile != tall) {return@mapNotNull null}
+                if (tall && !isTallFile) {return@mapNotNull null}
 
-                val artworkAlbumName = if (isTallFile) {baseName.dropLast(TallArtworkSuffix.length)} else {baseName}
+                // A `.tall` file only counts as a square cover when its whole name is the album's,
+                // as for an album called "Stand.Tall".
+                val artworkAlbumName = if (tall) {baseName.dropLast(TallArtworkSuffix.length)} else {baseName}
                 val score = when
                 {
                     exactArtworkNameKey(artworkAlbumName) in exactNames -> 2
+                    isTallFile && !tall -> return@mapNotNull null
                     looseName.isNotEmpty() && looseArtworkNameKey(artworkAlbumName) == looseName -> 1
                     else -> return@mapNotNull null
                 }
@@ -216,7 +244,7 @@ object AnimatedArtworkLibrary
     {
         return Normalizer.normalize(name, Normalizer.Form.NFKC)
             .lowercase(Locale.ROOT)
-            .replace(nonLetterOrDigitCharacters, "")
+            .replace(nonNameCharacters, "")
     }
 
     private fun isPlayableVideoFile(artworkFile: File): Boolean

@@ -171,6 +171,44 @@ class AnimatedArtworkLibraryTest
     }
 
     @Test
+    fun matchingArtworkFiles_keepsCombiningVowelSignsApart()
+    {
+        val directory = temporaryFolder.newFolder("anim")
+        // "काल" and "कल" differ only by the vowel sign "ा", a combining mark.
+        val kaal = directory.touch("काल.mp4")
+
+        assertEquals(listOf(kaal), AnimatedArtworkLibrary.matchingArtworkFiles(listOf(kaal), "काल", tall = false))
+        assertTrue(AnimatedArtworkLibrary.matchingArtworkFiles(listOf(kaal), "कल", tall = false).isEmpty())
+    }
+
+    @Test
+    fun matchingArtworkFiles_treatsTallSuffixAsPartOfAnAlbumName()
+    {
+        val directory = temporaryFolder.newFolder("anim")
+        val standTall = directory.touch("Stand.Tall.mp4")
+        val files = directory.listFiles()!!.toList()
+
+        // Square cover for the album "Stand.Tall", and tall cover for the album "Stand".
+        assertEquals(listOf(standTall), AnimatedArtworkLibrary.matchingArtworkFiles(files, "Stand.Tall", tall = false))
+        assertEquals(listOf(standTall), AnimatedArtworkLibrary.matchingArtworkFiles(files, "Stand", tall = true))
+        // It is never a square cover for "Stand", even loosely, or for "Stand Tall" loosely.
+        assertTrue(AnimatedArtworkLibrary.matchingArtworkFiles(files, "Stand", tall = false).isEmpty())
+        assertTrue(AnimatedArtworkLibrary.matchingArtworkFiles(files, "Stand Tall", tall = false).isEmpty())
+    }
+
+    @Test
+    fun isInFartherAnimFolder_comparesFolderDepth()
+    {
+        val library = temporaryFolder.newFolder("music")
+        val libraryTall = library.touch("anim/Album.tall.mp4")
+        val albumSquare = library.touch("Artist/Album/anim/Album.mp4")
+
+        assertTrue(AnimatedArtworkLibrary.isInFartherAnimFolder(libraryTall, albumSquare))
+        assertTrue(!AnimatedArtworkLibrary.isInFartherAnimFolder(albumSquare, libraryTall))
+        assertTrue(!AnimatedArtworkLibrary.isInFartherAnimFolder(libraryTall, library.touch("anim/Album.mp4")))
+    }
+
+    @Test
     fun animatedArtworkCacheFile_separatesArtistsWithMatchingAlbumNames()
     {
         val cacheDirectory = File("/app/cache/animated_artwork")

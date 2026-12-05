@@ -19,6 +19,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -858,9 +859,12 @@ private fun ColumnScope.Album(
     )
 
     // On phones the animated cover plays in the full-width backdrop, so the card steps aside.
+    // It fades out once a frame is on screen, but comes back at once when the video goes away
+    // (track change, Lyrics, error), so the cover area never sits empty mid-fade.
+    val coverCardHidden = fullBleedAnimatedCover && animatedAlbumCoverState.isShowing
     val coverCardAlpha = animateFloatAsState(
-        targetValue = if (fullBleedAnimatedCover && animatedAlbumCoverState.isShowing) 0f else 1f,
-        animationSpec = tween(durationMillis = 300),
+        targetValue = if (coverCardHidden) 0f else 1f,
+        animationSpec = if (coverCardHidden) tween(durationMillis = 300) else snap(),
         label = "AlbumCoverCardAlpha"
     )
 

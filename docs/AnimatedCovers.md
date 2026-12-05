@@ -43,7 +43,7 @@ An album named only with symbols, like `÷` or `+`, needs the exact name: `÷.mp
 | Phone | The tall video if there is one, filling the screen and fading out above the controls. Otherwise the square video, full width at the top, fading out at the bottom edge. |
 | Large screen in landscape | The square video inside the cover card, with no fade. Tall videos aren't used here. |
 
-Tall covers only come from local files. The API only provides square ones.
+Tall covers only come from local files. The API only provides square ones. On a phone, if you have a tall video for an album, Flamingo doesn't download a square one, since it wouldn't be shown. A square video in a nearer `anim` folder still beats a tall one further up, so a per-album folder can override a library-wide tall cover.
 
 ## If a cover doesn't play
 

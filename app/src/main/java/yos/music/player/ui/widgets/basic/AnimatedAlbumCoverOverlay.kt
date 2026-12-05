@@ -63,7 +63,11 @@ class AnimatedAlbumCoverState internal constructor()
     var isTall by mutableStateOf(false)
         internal set
 
-    /** Bottom of the cover card measured from the backdrop's top edge, in pixels. */
+    /**
+     * Bottom of the cover area measured from the backdrop's top edge, in pixels. It's measured on
+     * the padded box around the card rather than the card itself, so the play/pause scale
+     * animation doesn't write it every frame.
+     */
     internal var coverBottomPx by mutableIntStateOf(0)
     internal var backdropCoordinates: LayoutCoordinates? = null
 
@@ -96,7 +100,7 @@ fun AnimatedAlbumCoverPlayback(
     val animatedAlbumCovers = SettingsLibrary.AnimatedAlbumCovers
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
-    val lookupKeys = arrayOf(currentMusic?.uri, currentMusic?.album, isActive, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
+    val lookupKeys = arrayOf(currentMusic?.uri, currentMusic?.album, isActive, allowTall, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
     var animatedArtwork by remember(*lookupKeys) {
         mutableStateOf<AnimatedArtworkLibrary.AnimatedArtwork?>(null)
     }
@@ -109,7 +113,7 @@ fun AnimatedAlbumCoverPlayback(
         }
         else
         {
-            AnimatedArtworkLibrary.resolveArtwork(context.applicationContext, currentMusic)
+            AnimatedArtworkLibrary.resolveArtwork(context.applicationContext, currentMusic, preferTall = allowTall)
         }
     }
 
@@ -125,6 +129,7 @@ fun AnimatedAlbumCoverPlayback(
             state.player = null
             state.videoPrepared = false
             state.videoAspectRatio = 0f
+            state.isTall = false
             return@DisposableEffect onDispose {}
         }
 
@@ -171,6 +176,7 @@ fun AnimatedAlbumCoverPlayback(
             {
                 state.player = null
                 state.videoPrepared = false
+                state.isTall = false
             }
             player.removeListener(listener)
             player.release()
@@ -211,8 +217,10 @@ fun AnimatedAlbumCoverBackdrop(
     modifier: Modifier = Modifier
 )
 {
-    val backdropAlpha by animateFloatAsState(
-        targetValue = if (visible() && state.isShowing) {1f} else {0f},
+    // Keyed on the page only. The video view inside must exist before the first frame can
+    // render, and AnimatedAlbumCoverVideo fades itself in once it does.
+    val backdropAlpha = animateFloatAsState(
+        targetValue = if (visible()) {1f} else {0f},
         animationSpec = tween(durationMillis = 300),
         label = "AnimatedAlbumCoverBackdropAlpha"
     )
@@ -229,12 +237,14 @@ fun AnimatedAlbumCoverBackdrop(
                     else -> width.coerceAtMost(constraints.maxHeight)
                 }
                 val placeable = measurable.measure(Constraints.fixed(width, height))
-                layout(width, height) {
+                // Report the full incoming size. Now Playing's Surface passes min == max, and a
+                // smaller size would be centered vertically instead of pinned to the top.
+                layout(constraints.maxWidth, constraints.maxHeight) {
                     placeable.place(0, 0)
                 }
             }
             .graphicsLayer {
-                alpha = backdropAlpha
+                alpha = backdropAlpha.value
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .drawWithContent {
@@ -251,10 +261,7 @@ fun AnimatedAlbumCoverBackdrop(
                 )
             }
     ) {
-        if (backdropAlpha > 0f)
-        {
-            AnimatedAlbumCoverVideo(state, Modifier.fillMaxSize())
-        }
+        AnimatedAlbumCoverVideo(state, Modifier.fillMaxSize())
     }
 }
 
