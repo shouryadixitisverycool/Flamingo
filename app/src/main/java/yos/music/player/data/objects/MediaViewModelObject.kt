@@ -14,6 +14,7 @@ object MediaViewModelObject {
     val lyricLineEndTimes = mutableStateListOf<Float>()
     val lyricLineTransliterations = mutableStateListOf<String?>()
     val lyricLineSubtitles = mutableStateListOf<String?>()
+    val lyricLineBackgrounds = mutableStateListOf<List<Pair<Float, String>>?>()
     val isTtmlLyrics = mutableStateOf(false)
 
     // var mainLyricLines = mutableStateListOf<AnnotatedString>()
@@ -30,7 +31,8 @@ object MediaViewModelObject {
         endTimes: List<Float>,
         transliterations: List<String?>,
         subtitles: List<String?>,
-        ttmlLyrics: Boolean
+        ttmlLyrics: Boolean,
+        backgrounds: List<List<Pair<Float, String>>?> = emptyList()
     ) {
         lyricLineEndTimes.clear()
         lyricLineEndTimes.addAll(endTimes)
@@ -38,6 +40,8 @@ object MediaViewModelObject {
         lyricLineTransliterations.addAll(transliterations)
         lyricLineSubtitles.clear()
         lyricLineSubtitles.addAll(subtitles)
+        lyricLineBackgrounds.clear()
+        lyricLineBackgrounds.addAll(backgrounds)
         isTtmlLyrics.value = ttmlLyrics
     }
 

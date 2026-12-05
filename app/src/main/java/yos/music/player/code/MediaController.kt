@@ -1278,7 +1278,8 @@ class YosPlaybackService : MediaSessionService() {
             endTimes = parsedLyrics.endTimes,
             transliterations = parsedLyrics.transliterations,
             subtitles = parsedLyrics.subtitles,
-            ttmlLyrics = parsedLyrics.isTtml
+            ttmlLyrics = parsedLyrics.isTtml,
+            backgrounds = parsedLyrics.backgroundEntries
         )
     }
 
