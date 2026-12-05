@@ -874,7 +874,10 @@ private fun ColumnScope.Album(
                 .fillMaxWidth()
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
-                    alpha = coverCardAlpha.value
+                    // Also read in the draw phase, where the backdrop hides the old video. A
+                    // track change can stall the next recomposition for a few hundred ms, and
+                    // without this read the card would stay hidden that long over an empty area.
+                    alpha = if (fullBleedAnimatedCover && animatedAlbumCoverState.isShowing) {coverCardAlpha.value} else {1f}
                     // scaleX = scale.value
                     // scaleY = scale.value
                 }

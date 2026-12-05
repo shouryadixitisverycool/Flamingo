@@ -101,12 +101,18 @@ fun AnimatedAlbumCoverPlayback(
     val animatedAlbumCovers = SettingsLibrary.AnimatedAlbumCovers
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
-    val lookupKeys = arrayOf(currentMusic?.uri, currentMusic?.album, isActive, allowTall, animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist)
-    var animatedArtwork by remember(*lookupKeys) {
+    // A change to any of these makes the running video wrong, so it stops at once.
+    val resetKeys = arrayOf(
+        currentMusic?.album, currentMusic?.albumArtists ?: currentMusic?.artists, isActive, allowTall,
+        animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist
+    )
+    var animatedArtwork by remember(*resetKeys) {
         mutableStateOf<AnimatedArtworkLibrary.AnimatedArtwork?>(null)
     }
 
-    LaunchedEffect(*lookupKeys)
+    // The next track on the same album keeps the running video while the lookup reruns. The
+    // lookup almost always finds the same file, so the video plays on instead of restarting.
+    LaunchedEffect(currentMusic?.uri, *resetKeys)
     {
         animatedArtwork = if (!isActive || currentMusic == null)
         {
@@ -346,7 +352,10 @@ private fun AnimatedAlbumCoverVideo(state: AnimatedAlbumCoverState, modifier: Mo
                     }
                 }
                 .graphicsLayer {
-                    alpha = videoAlpha
+                    // When the player goes away, the backdrop drops its fade mask in the same
+                    // frame, but this view only leaves on the next recomposition. Hide it here,
+                    // in the draw phase too, so its last frame never shows without the mask.
+                    alpha = if (state.player === player) {videoAlpha} else {0f}
                 }
         )
     }
