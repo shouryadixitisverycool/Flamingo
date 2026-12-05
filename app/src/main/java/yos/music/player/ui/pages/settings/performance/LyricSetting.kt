@@ -1,7 +1,7 @@
 package yos.music.player.ui.pages.settings.performance
 
 import android.content.Context
-import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,7 +41,7 @@ fun LyricSetting(navController: NavController) =
                         ListHeader(content = stringResource(id = R.string.settings_performance_lyric_style))
 
                         RoundColumn {
-                            LyricFontItems()
+                            LyricFontItem()
                             Divider()
                             SelectItem(
                                 title = stringResource(id = R.string.settings_performance_lyric_style_font_weight),
@@ -64,8 +64,10 @@ fun LyricSetting(navController: NavController) =
                         }
                         ListHeader(
                             content = stringResource(id = R.string.settings_performance_lyric_font_desc) +
-                                if (LyricFonts.supportsArabicFallback) "" else
-                                    "\n" + stringResource(id = R.string.settings_performance_lyric_arabic_font_unsupported)
+                                // The Arabic fallback chain needs Android 10.
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    " " + stringResource(id = R.string.settings_performance_lyric_font_arabic_desc)
+                                } else ""
                         )
 
                         GroupSpacerMedium()
@@ -110,80 +112,32 @@ fun LyricSetting(navController: NavController) =
 // Font files go through the system file picker, so no storage permission is needed. The
 // picked file is copied into app storage, which keeps working if the original moves.
 @Composable
-private fun LyricFontItems() {
+private fun LyricFontItem() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    fun pick(slot: LyricFonts.Slot): (Uri?) -> Unit = { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val name = LyricFonts.importFont(context, uri, slot)
-                if (name == null) showInvalidFont(context)
+                if (LyricFonts.importFont(context, uri) == null) showInvalidFont(context)
             }
         }
     }
 
-    val primaryPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-        pick(LyricFonts.Slot.Primary)
-    )
-    val arabicPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-        pick(LyricFonts.Slot.Arabic)
-    )
-
     val system = stringResource(id = R.string.settings_performance_lyric_font_system)
     val choose = stringResource(id = R.string.settings_performance_lyric_font_choose)
-    // Font files often have no font MIME type in file managers, so accept anything and let
-    // LyricFonts reject what isn't a font.
-    val mimeTypes = arrayOf("*/*")
 
     SelectItem(
         title = stringResource(id = R.string.settings_performance_lyric_font),
         items = listOf(system, choose),
-        value = if (LyricFonts.hasCustomFont(LyricFonts.Slot.Primary)) {
-            SettingsLibrary.LyricFontName.ifEmpty { system }
-        } else {
-            system
-        },
+        value = if (LyricFonts.hasCustomFont) SettingsLibrary.LyricFontName.ifEmpty { system } else system,
         onValueChange = {
             when (it) {
-                choose -> runCatching { primaryPicker.launch(mimeTypes) }
+                // Font files often have no font MIME type in file managers, so accept anything
+                // and let LyricFonts reject what isn't a font.
+                choose -> runCatching { picker.launch(arrayOf("*/*")) }
                     .onFailure { showInvalidFont(context) }
-                system -> scope.launch {
-                    LyricFonts.clearFont(context, LyricFonts.Slot.Primary)
-                }
-            }
-        }
-    )
-
-    Divider()
-
-    val builtin = "Noto Sans Arabic"
-    SelectItem(
-        enabled = LyricFonts.supportsArabicFallback,
-        title = stringResource(id = R.string.settings_performance_lyric_arabic_font),
-        items = listOf(builtin, system, choose),
-        value = if (!LyricFonts.supportsArabicFallback) {
-            system
-        } else when (SettingsLibrary.LyricArabicFont) {
-            LyricFonts.ARABIC_SYSTEM -> system
-            LyricFonts.ARABIC_CUSTOM -> if (LyricFonts.hasCustomFont(LyricFonts.Slot.Arabic)) {
-                SettingsLibrary.LyricArabicFontName.ifEmpty { system }
-            } else {
-                system
-            }
-            else -> builtin
-        },
-        onValueChange = {
-            when (it) {
-                choose -> runCatching { arabicPicker.launch(mimeTypes) }
-                    .onFailure { showInvalidFont(context) }
-                builtin, system -> scope.launch {
-                    val mode =
-                        if (it == builtin) LyricFonts.ARABIC_BUILTIN else LyricFonts.ARABIC_SYSTEM
-                    LyricFonts.clearFont(context, LyricFonts.Slot.Arabic, arabicMode = mode)
-                }
+                system -> scope.launch { LyricFonts.clearFont(context) }
             }
         }
     )

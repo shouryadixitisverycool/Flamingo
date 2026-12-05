@@ -191,27 +191,6 @@ object SettingsLibrary {
     )
 
     /**
-     * Where Arabic lyrics get their glyphs when the lyrics font has none:
-     * "Builtin" (bundled Noto Sans Arabic), "System" or "Custom".
-     */
-    @Stable
-    var LyricArabicFont by mutableDataSaverStateOf(
-        dataSaverInterface = SettingsSaver,
-        key = "settings_performance_lyric_arabic_font",
-        initialValue = "Builtin"
-    )
-
-    /**
-     * Display name of the picked Arabic font file. Only used when [LyricArabicFont] is "Custom".
-     */
-    @Stable
-    var LyricArabicFontName by mutableDataSaverStateOf(
-        dataSaverInterface = SettingsSaver,
-        key = "settings_performance_lyric_arabic_font_name",
-        initialValue = ""
-    )
-
-    /**
      * 歌词平衡行模式
      */
     @Stable

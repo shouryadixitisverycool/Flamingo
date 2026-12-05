@@ -20,4 +20,4 @@ pyftsubset inst.ttf \
 
 `--name-IDs='*'` keeps the copyright and license records in the font's `name` table.
 
-Apple's SF fonts are licensed for Apple platforms only, so they are not bundled. Users who have them can load them from Settings > Lyric Display > Lyrics Font.
+Apple's SF fonts are licensed for Apple platforms only, so they are not bundled. Users who have them can load them from Settings > Lyric Display > Font. A font with its own Arabic letters, such as SF Arabic, covers Arabic lyrics too.

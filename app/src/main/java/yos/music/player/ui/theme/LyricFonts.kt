@@ -37,8 +37,9 @@ import androidx.compose.ui.text.font.Typeface as ComposeTypeface
  * The rest of the app uses the system font, and lyrics do too unless the user picks a font file
  * in Lyric Display settings. Arabic is the exception: stock Android only has Noto Naskh Arabic in
  * Regular and Bold, which looks out of place next to heavy sans-serif lyrics. On Android 10+ the
- * lyrics font gets a fallback chain of [the picked font] -> [Arabic font] -> system sans-serif, so
- * each glyph comes from the first font that has it.
+ * lyrics font gets a fallback chain of [the picked font] -> bundled Noto Sans Arabic -> system
+ * sans-serif, so each glyph comes from the first font that has it. A picked font that has its own
+ * Arabic letters, such as SF Arabic, covers Arabic itself.
  */
 object LyricFonts {
     private const val TAG = "LyricFonts"
@@ -47,11 +48,7 @@ object LyricFonts {
     // Larger files are almost certainly not fonts. SF Pro's variable TTF is about 25 MB.
     private const val MAX_FONT_BYTES = 64L * 1024 * 1024
 
-    const val ARABIC_BUILTIN = "Builtin"
-    const val ARABIC_SYSTEM = "System"
-    const val ARABIC_CUSTOM = "Custom"
-
-    enum class Slot(val fileName: String) { Primary("primary"), Arabic("arabic") }
+    private const val FILE_NAME = "primary"
 
     @Suppress("StaticFieldLeak") // application context
     private var appContext by mutableStateOf<Context?>(null)
@@ -69,23 +66,17 @@ object LyricFonts {
         fileRevision
         val context = appContext
         val primary = if (context != null && SettingsLibrary.LyricFontName.isNotEmpty()) {
-            fontFile(context, Slot.Primary).takeIf { it.exists() }
+            fontFile(context).takeIf { it.exists() }
         } else null
-        val arabic = when (SettingsLibrary.LyricArabicFont) {
-            ARABIC_SYSTEM -> ArabicSource.System
-            ARABIC_CUSTOM -> context?.let { fontFile(it, Slot.Arabic) }?.takeIf { it.exists() }
-                ?.let { ArabicSource.File(it) } ?: ArabicSource.System
-            else -> ArabicSource.Builtin
-        }
-        Families(context, primary, arabic)
+        Families(context, primary)
     }
 
     /**
      * The lyrics font family at [weight]. Cached, so repeated calls return an equal object.
      *
      * When no custom primary font is set, CustomFallbackBuilder puts custom families ahead of the
-     * system sans-serif fallback, which would apply the Arabic font's vertical metrics (and any
-     * non-Arabic glyphs in a custom Arabic font) to Latin lines too. Passing
+     * system sans-serif fallback, which would apply the Arabic font's vertical metrics to Latin
+     * lines too. Passing
      * [includeArabicFallback] = false for lines without Arabic characters keeps them on
      * [FontFamily.Default].
      */
@@ -111,29 +102,22 @@ object LyricFonts {
         return false
     }
 
-    /** Whether [slot] currently has a custom font file loaded on disk. */
-    fun hasCustomFont(slot: Slot): Boolean = when (slot) {
-        Slot.Primary -> families.hasPrimary
-        Slot.Arabic -> families.hasCustomArabic
-    }
+    /** Whether a custom font file is loaded on disk. */
+    val hasCustomFont: Boolean
+        get() = families.hasPrimary
 
-    /** Whether the Arabic font choice has any effect on this device. */
-    val supportsArabicFallback: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-
-    private fun fontFile(context: Context, slot: Slot) =
-        File(File(context.filesDir, DIR), slot.fileName)
+    private fun fontFile(context: Context) = File(File(context.filesDir, DIR), FILE_NAME)
 
     /**
-     * Copies the font at [uri] into app storage for [slot] and updates the matching settings
-     * atomically under [fileLock]. Returns its display name, or null if it can't be read or isn't
+     * Copies the font at [uri] into app storage and updates the setting atomically under
+     * [fileLock]. Returns its display name, or null if it can't be read or isn't
      * a font Android can load.
      */
-    suspend fun importFont(context: Context, uri: Uri, slot: Slot): String? =
+    suspend fun importFont(context: Context, uri: Uri): String? =
         fileLock.withLock {
             withContext(Dispatchers.IO) {
-                val target = fontFile(context, slot)
-                val temp = File(target.parentFile, "${slot.fileName}.tmp")
+                val target = fontFile(context)
+                val temp = File(target.parentFile, "$FILE_NAME.tmp")
                 try {
                     target.parentFile?.mkdirs()
                     val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
@@ -146,7 +130,7 @@ object LyricFonts {
                     }
                     val name = displayName(context, uri)?.takeIf { it.isNotBlank() }
                         ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
-                        ?: slot.fileName
+                        ?: FILE_NAME
                     // Swap in a new inode instead of writing over the old file, which may still be
                     // memory-mapped by a typeface in use.
                     if (!temp.renameTo(target)) {
@@ -154,13 +138,7 @@ object LyricFonts {
                         return@withContext null
                     }
                     withContext(Dispatchers.Main + NonCancellable) {
-                        when (slot) {
-                            Slot.Primary -> SettingsLibrary.LyricFontName = name
-                            Slot.Arabic -> {
-                                SettingsLibrary.LyricArabicFontName = name
-                                SettingsLibrary.LyricArabicFont = ARABIC_CUSTOM
-                            }
-                        }
+                        SettingsLibrary.LyricFontName = name
                         fileRevision++
                     }
                     name
@@ -175,28 +153,14 @@ object LyricFonts {
             }
         }
 
-    /**
-     * Deletes the font file for [slot] and resets the matching settings atomically under
-     * [fileLock]. For [Slot.Arabic], [arabicMode] sets whether to fall back to [ARABIC_BUILTIN]
-     * or [ARABIC_SYSTEM].
-     */
-    suspend fun clearFont(
-        context: Context,
-        slot: Slot,
-        arabicMode: String = ARABIC_SYSTEM
-    ) {
+    /** Deletes the font file and goes back to the system font, atomically under [fileLock]. */
+    suspend fun clearFont(context: Context) {
         fileLock.withLock {
             coroutineContext.ensureActive()
             withContext(NonCancellable) {
-                withContext(Dispatchers.IO) { fontFile(context, slot).delete() }
+                withContext(Dispatchers.IO) { fontFile(context).delete() }
                 withContext(Dispatchers.Main) {
-                    when (slot) {
-                        Slot.Primary -> SettingsLibrary.LyricFontName = ""
-                        Slot.Arabic -> {
-                            SettingsLibrary.LyricArabicFont = arabicMode
-                            SettingsLibrary.LyricArabicFontName = ""
-                        }
-                    }
+                    SettingsLibrary.LyricFontName = ""
                     fileRevision++
                 }
             }
@@ -241,24 +205,13 @@ object LyricFonts {
         }
     }
 
-    private sealed interface ArabicSource {
-        data object Builtin : ArabicSource
-        data object System : ArabicSource
-        data class File(val file: java.io.File) : ArabicSource
-    }
-
     private class Families(
         private val context: Context?,
-        private val primary: File?,
-        private val arabic: ArabicSource
+        private val primary: File?
     ) {
         private val cache = HashMap<Int, FontFamily>()
         val hasPrimary: Boolean get() = primary != null
-        val hasCustomArabic: Boolean get() = arabic is ArabicSource.File
         private val primaryVariable by lazy { primary?.let { SfntInfo.read(it)?.hasWeightAxis } == true }
-        private val arabicVariable by lazy {
-            (arabic as? ArabicSource.File)?.file?.let { SfntInfo.read(it)?.hasWeightAxis } == true
-        }
 
         fun get(weight: Int): FontFamily = synchronized(cache) {
             cache.getOrPut(weight) {
@@ -294,15 +247,11 @@ object LyricFonts {
         }
 
         @RequiresApi(Build.VERSION_CODES.Q)
-        private fun arabicFont(weight: Int): Font? = when (arabic) {
-            ArabicSource.System -> null
-            ArabicSource.Builtin -> context?.let {
-                Font.Builder(it.resources, R.font.noto_sans_arabic)
-                    .setFontVariationSettings("'wght' $weight")
-                    .setWeight(weight)
-                    .build()
-            }
-            is ArabicSource.File -> fileFont(arabic.file, arabicVariable, weight)
+        private fun arabicFont(weight: Int): Font? = context?.let {
+            Font.Builder(it.resources, R.font.noto_sans_arabic)
+                .setFontVariationSettings("'wght' $weight")
+                .setWeight(weight)
+                .build()
         }
 
         /**
