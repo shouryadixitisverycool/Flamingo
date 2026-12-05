@@ -2,13 +2,21 @@ package yos.music.player.code
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -27,69 +35,288 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class AnimatedArtworkQuality(val key: String, val maxDimension: Int)
+{
+    LOW("low", 540),
+    MEDIUM("medium", 720),
+    HIGH("high", 1080);
+
+    companion object
+    {
+        fun fromKey(key: String?): AnimatedArtworkQuality
+        {
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: MEDIUM
+        }
+    }
+}
+
+sealed interface AnimatedArtworkSource
+{
+    data class LocalFile(val file: File) : AnimatedArtworkSource
+    data class Stream(val url: String, val isHls: Boolean, val cacheKey: String) : AnimatedArtworkSource
+}
 
 object AnimatedArtworkLibrary
 {
+    const val CacheLimitMinMb = 0
+    const val CacheLimitMaxMb = 500
+    const val CacheLimitStepMb = 25
+    const val DefaultCacheLimitMb = 150
+
     private const val AnimatedArtworkDirectoryName = "anim"
     private const val AnimatedArtworkCacheDirectoryName = "animated_artwork"
+    private const val AnimatedArtworkUrlCacheFileName = "animated_artwork_urls.json"
     private const val ArtworkSearchEndpoint = "https://artwork.m8tec.top/api/v1/artwork/search"
     private const val NetworkTimeoutMilliseconds = 15000
     private const val DefaultSampleBufferBytes = 1024 * 1024
     private const val MaximumPlaylistBytes = 1024 * 1024
     private const val MaximumArtworkBytes = 50L * 1024L * 1024L
     private const val MaximumExpectedStartOffsetMicroseconds = 500_000L
-    private val bandwidthRegex = Regex("BANDWIDTH=(\\d+)")
+    private const val MaximumUrlCacheEntries = 500
+    private const val BytesPerMegabyte = 1024L * 1024L
+
+    private val bandwidthRegex = Regex("(?:^|[,:\\s])BANDWIDTH=(\\d+)")
+    private val averageBandwidthRegex = Regex("(?:^|[,:\\s])AVERAGE-BANDWIDTH=(\\d+)")
+    private val codecsRegex = Regex("CODECS=\"([^\"]+)\"")
+    private val videoRangeRegex = Regex("(?:^|[,:\\s])VIDEO-RANGE=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
     private val invalidFileNameCharacters = Regex("[\\\\/:*?\"<>|]")
     private val hlsMapUriRegex = Regex("URI=\"([^\"]+)\"")
     private val resolutionRegex = Regex("RESOLUTION=(\\d+)x(\\d+)")
     private val artworkMutexes = ConcurrentHashMap<String, Mutex>()
+    private val cacheEvictionMutex = Mutex()
+    private val urlCacheMutex = Mutex()
+    private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialTrimDone = AtomicBoolean(false)
+    private val hevcDimensionSupportCache = ConcurrentHashMap<Int, Boolean>()
+    private var urlCacheLoaded = false
+    private val urlCache = LinkedHashMap<String, CachedStreamEntry>()
+
+    private fun deviceSupportsHevc(maxDimension: Int): Boolean
+    {
+        return hevcDimensionSupportCache.getOrPut(maxDimension) {
+            runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                    if (info.isEncoder) {return@any false}
+                    val hevcType = info.supportedTypes.firstOrNull {
+                        it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+                    } ?: return@any false
+                    val capabilities = info.getCapabilitiesForType(hevcType)
+                    val supportsSize = capabilities.videoCapabilities?.isSizeSupported(maxDimension, maxDimension) == true
+                    val supportsMainProfile = capabilities.profileLevels.isEmpty() ||
+                        capabilities.profileLevels.any {
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                        }
+                    supportsSize && supportsMainProfile
+                }
+            }.getOrDefault(false)
+        }
+    }
 
     private data class StreamVariant(
         val url: String,
         val isAvc: Boolean,
+        val isHevc: Boolean,
+        val isHdr: Boolean,
+        val maxDimension: Int,
         val pixelCount: Int,
         val bandwidth: Long
     )
 
-    suspend fun resolveArtworkFile(context: Context, music: YosMediaItem): File? = withContext(Dispatchers.IO)
+    internal data class CachedStreamEntry(
+        val url: String,
+        val isHls: Boolean,
+        val lastAccessedMs: Long
+    )
+
+    private data class ResolvedRemoteStream(
+        val streamUrl: String,
+        val isHls: Boolean,
+        val mp4Url: String?,
+        val isHevc: Boolean = false
+    )
+
+    private enum class DownloadResult
+    {
+        SUCCESS,
+        MUX_FAILED,
+        FAILED
+    }
+
+    suspend fun resolveArtwork(context: Context, music: YosMediaItem): AnimatedArtworkSource? = withContext(Dispatchers.IO)
     {
         if (!SettingsLibrary.AnimatedAlbumCovers) {return@withContext null}
 
+        ensureInitialCacheTrim(context)
+
         val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
-        localArtworkFile(music)?.takeIf { isPlayableVideoFile(it) }?.let { return@withContext it }
-        val cachedArtworkFile = cachedArtworkFile(context, music, albumName)
+        localArtworkFile(music)?.takeIf { isPlayableVideoFile(it) }?.let {
+            return@withContext AnimatedArtworkSource.LocalFile(it)
+        }
+
+        val quality = AnimatedArtworkQuality.fromKey(SettingsLibrary.AnimatedAlbumCoverQuality)
+        val cacheLimitMb = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb.coerceIn(CacheLimitMinMb, CacheLimitMaxMb)
+        val artistName = resolveArtistKey(music)
+        val identityHash = cacheIdentityHash(artistName, albumName, quality)
+
+        if (cacheLimitMb <= 0)
+        {
+            if (!SettingsLibrary.AnimatedAlbumCoversUseApi) {return@withContext null}
+            if (SettingsLibrary.isAnimatedAlbumCoverBlacklisted(albumName)) {return@withContext null}
+
+            val artworkMutex = artworkMutexes.getOrPut("stream:$identityHash") { Mutex() }
+            return@withContext artworkMutex.withLock {
+                getCachedStreamEntry(context, identityHash)?.let { entry ->
+                    return@withLock AnimatedArtworkSource.Stream(entry.url, entry.isHls, identityHash)
+                }
+
+                val searchUrl = buildSearchUrl(music, albumName) ?: return@withLock null
+                val hlsUrl = fetchArtworkHlsUrl(searchUrl) ?: return@withLock null
+                val resolved = resolveRemoteStream(hlsUrl, quality, resolveMp4 = false) ?: return@withLock null
+
+                putCachedStreamEntry(
+                    context = context,
+                    cacheKey = identityHash,
+                    entry = CachedStreamEntry(
+                        url = resolved.streamUrl,
+                        isHls = resolved.isHls,
+                        lastAccessedMs = System.currentTimeMillis()
+                    )
+                )
+                AnimatedArtworkSource.Stream(resolved.streamUrl, resolved.isHls, identityHash)
+            }
+        }
+
+        val cachedArtworkFile = animatedArtworkCacheFile(cacheDirectory(context), artistName, albumName, quality)
         val artworkMutex = artworkMutexes.getOrPut(cachedArtworkFile.absolutePath) { Mutex() }
 
         artworkMutex.withLock {
-            if (cachedArtworkFile.exists())
-            {
-                if (cachedArtworkFile.isFile && cachedArtworkFile.length() > 0L && normalizeCachedMp4File(cachedArtworkFile))
+            val existingArtwork = cacheEvictionMutex.withLock {
+                if (cachedArtworkFile.exists())
                 {
-                    return@withLock cachedArtworkFile
-                }
+                    if (
+                        cachedArtworkFile.isFile &&
+                        cachedArtworkFile.length() > 0L &&
+                        normalizeCachedMp4File(cachedArtworkFile) &&
+                        cachedArtworkFile.isFile &&
+                        cachedArtworkFile.length() > 0L
+                    )
+                    {
+                        cachedArtworkFile.setLastModified(System.currentTimeMillis())
+                        return@withLock AnimatedArtworkSource.LocalFile(cachedArtworkFile)
+                    }
 
-                cachedArtworkFile.delete()
+                    cachedArtworkFile.delete()
+                }
+                null
             }
+            if (existingArtwork != null) {return@withLock existingArtwork}
 
             if (!SettingsLibrary.AnimatedAlbumCoversUseApi) {return@withLock null}
             if (SettingsLibrary.isAnimatedAlbumCoverBlacklisted(albumName)) {return@withLock null}
 
             val searchUrl = buildSearchUrl(music, albumName) ?: return@withLock null
             val hlsUrl = fetchArtworkHlsUrl(searchUrl) ?: return@withLock null
-            val mp4Url = resolveMp4Url(hlsUrl) ?: return@withLock null
+            val resolved = resolveRemoteStream(hlsUrl, quality, resolveMp4 = true, allowHevc = true) ?: return@withLock null
+            val mp4Url = resolved.mp4Url ?: return@withLock null
+            val maxCacheBytes = cacheLimitMb.toLong() * BytesPerMegabyte
+            val maxDownloadBytes = minOf(MaximumArtworkBytes, maxCacheBytes)
 
-            if (downloadFile(mp4Url, cachedArtworkFile)) {cachedArtworkFile} else null
+            val downloadResult = downloadFile(mp4Url, cachedArtworkFile, maxDownloadBytes)
+            if (downloadResult == DownloadResult.SUCCESS)
+            {
+                return@withLock AnimatedArtworkSource.LocalFile(cachedArtworkFile)
+            }
+
+            if (downloadResult == DownloadResult.MUX_FAILED && resolved.isHevc)
+            {
+                val avcFallback = resolveRemoteStream(hlsUrl, quality, resolveMp4 = true, allowHevc = false)
+                val fallbackMp4Url = avcFallback?.mp4Url
+                if (fallbackMp4Url != null && fallbackMp4Url != mp4Url &&
+                    downloadFile(fallbackMp4Url, cachedArtworkFile, maxDownloadBytes) == DownloadResult.SUCCESS
+                )
+                {
+                    return@withLock AnimatedArtworkSource.LocalFile(cachedArtworkFile)
+                }
+            }
+
+            null
         }
+    }
+
+    fun invalidateCachedStreamUrlAsync(context: Context, cacheKey: String): Job
+    {
+        val appContext = context.applicationContext
+        return libraryScope.launch {
+            urlCacheMutex.withLock {
+                ensureUrlCacheLoaded(appContext)
+                if (urlCache.remove(cacheKey) != null)
+                {
+                    writeUrlCacheFile(urlCacheFile(appContext), urlCache)
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureInitialCacheTrim(context: Context)
+    {
+        if (!initialTrimDone.compareAndSet(false, true)) {return}
+        val limitMb = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb.coerceIn(CacheLimitMinMb, CacheLimitMaxMb)
+        trimCacheToLimit(context, limitMb)
+    }
+
+    suspend fun trimCacheToLimit(context: Context, maxSizeMb: Int): Int
+    {
+        initialTrimDone.set(true)
+        val appContext = context.applicationContext
+        val maxBytes = maxSizeMb.coerceAtLeast(0).toLong() * BytesPerMegabyte
+        return libraryScope.async {
+            cacheEvictionMutex.withLock {
+                evictCacheToLimit(cacheDirectory(appContext), maxBytes)
+            }
+        }.await()
     }
 
     suspend fun deleteCachedArtworkFiles(context: Context): Int = withContext(Dispatchers.IO)
     {
-        cacheDirectory(context).listFiles()?.count { it.delete() } ?: 0
+        initialTrimDone.set(true)
+        val deletedVideos = cacheEvictionMutex.withLock {
+            val directory = cacheDirectory(context)
+            var deletedCount = 0
+            directory.listFiles()?.forEach { file ->
+                val isVideo = isCachedVideoFile(file)
+                if (file.delete() && isVideo)
+                {
+                    deletedCount++
+                }
+            }
+            deletedCount
+        }
+
+        urlCacheMutex.withLock {
+            urlCache.clear()
+            urlCacheLoaded = true
+            urlCacheFile(context).delete()
+        }
+
+        deletedVideos
     }
 
     suspend fun cachedArtworkFilesSizeBytes(context: Context): Long = withContext(Dispatchers.IO)
     {
-        cacheDirectory(context).listFiles()?.sumOf { it.length() } ?: 0L
+        ensureInitialCacheTrim(context)
+        cacheDirectory(context)
+            .listFiles()
+            ?.filter { isCachedVideoFile(it) }
+            ?.sumOf { it.length() }
+            ?: 0L
+    }
+
+    private fun resolveArtistKey(music: YosMediaItem): String
+    {
+        return music.albumArtists?.trim()?.takeIf { it.isNotEmpty() }
+            ?: music.artistsName?.trim().orEmpty()
     }
 
     private fun localArtworkFile(music: YosMediaItem): File?
@@ -107,27 +334,42 @@ object AnimatedArtworkLibrary
         return artworkFile.isFile && artworkFile.length() > 0L && firstVideoSampleTimeUs(artworkFile) != null
     }
 
+    private fun isCachedVideoFile(file: File): Boolean
+    {
+        return file.isFile && !file.name.startsWith(".") && file.name.endsWith(".mp4", ignoreCase = true)
+    }
+
     private fun cacheDirectory(context: Context): File
     {
         return File(context.cacheDir, AnimatedArtworkCacheDirectoryName)
     }
 
-    private fun cachedArtworkFile(context: Context, music: YosMediaItem, albumName: String): File
+    private fun urlCacheFile(context: Context): File
     {
-        val artistName = music.albumArtists?.trim()?.takeIf { it.isNotEmpty() }
-            ?: music.artistsName?.trim().orEmpty()
-
-        return animatedArtworkCacheFile(cacheDirectory(context), artistName, albumName)
+        return File(context.cacheDir, AnimatedArtworkUrlCacheFileName)
     }
 
-    internal fun animatedArtworkCacheFile(cacheDirectory: File, artistName: String, albumName: String): File
+    internal fun cacheIdentityHash(
+        artistName: String,
+        albumName: String,
+        quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM
+    ): String
     {
-        val cacheIdentity = "${artistName.lowercase(Locale.ROOT)}\u0000${albumName.lowercase(Locale.ROOT)}"
-        val cacheHash = MessageDigest.getInstance("SHA-256")
+        val cacheIdentity = "${artistName.lowercase(Locale.ROOT)}\u0000${albumName.lowercase(Locale.ROOT)}\u0000${quality.key}"
+        return MessageDigest.getInstance("SHA-256")
             .digest(cacheIdentity.toByteArray())
             .joinToString("") { "%02x".format(Locale.ROOT, it) }
+    }
 
-        return File(cacheDirectory, "$cacheHash.mp4")
+    internal fun animatedArtworkCacheFile(
+        cacheDirectory: File,
+        artistName: String,
+        albumName: String,
+        quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM
+    ): File
+    {
+        val cacheHash = cacheIdentityHash(artistName, albumName, quality)
+        return File(cacheDirectory, "${cacheHash}_${quality.key}.mp4")
     }
 
     internal fun animatedArtworkFileName(albumName: String): String
@@ -143,6 +385,139 @@ object AnimatedArtworkLibrary
     internal fun animatedArtworkFile(songDirectory: File, albumName: String): File
     {
         return File(File(songDirectory, AnimatedArtworkDirectoryName), animatedArtworkFileName(albumName))
+    }
+
+    internal fun evictCacheToLimit(
+        cacheDirectory: File,
+        maxBytes: Long,
+        protectedFile: File? = null
+    ): Int
+    {
+        val videoFiles = cacheDirectory.listFiles()
+            ?.filter { isCachedVideoFile(it) }
+            ?: return 0
+
+        if (videoFiles.isEmpty()) {return 0}
+
+        val protectedPath = protectedFile?.absolutePath
+        if (maxBytes <= 0L)
+        {
+            var deletedCount = 0
+            videoFiles.forEach { file ->
+                if (file.absolutePath != protectedPath && file.delete())
+                {
+                    deletedCount++
+                }
+            }
+            return deletedCount
+        }
+
+        var totalBytes = videoFiles.sumOf { it.length() }
+        if (totalBytes <= maxBytes) {return 0}
+
+        val evictableFiles = videoFiles
+            .filter { it.absolutePath != protectedPath }
+            .sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
+
+        var deletedCount = 0
+        for (file in evictableFiles)
+        {
+            if (totalBytes <= maxBytes) {break}
+            val fileSize = file.length()
+            if (file.delete())
+            {
+                totalBytes -= fileSize
+                deletedCount++
+            }
+        }
+
+        return deletedCount
+    }
+
+    private suspend fun getCachedStreamEntry(context: Context, cacheKey: String): CachedStreamEntry?
+    {
+        return urlCacheMutex.withLock {
+            ensureUrlCacheLoaded(context)
+            val existing = urlCache[cacheKey] ?: return@withLock null
+            val updated = existing.copy(lastAccessedMs = System.currentTimeMillis())
+            urlCache[cacheKey] = updated
+            updated
+        }
+    }
+
+    private suspend fun putCachedStreamEntry(context: Context, cacheKey: String, entry: CachedStreamEntry)
+    {
+        urlCacheMutex.withLock {
+            ensureUrlCacheLoaded(context)
+            urlCache[cacheKey] = entry
+            pruneUrlCache(urlCache, MaximumUrlCacheEntries)
+            writeUrlCacheFile(urlCacheFile(context), urlCache)
+        }
+    }
+
+    private fun ensureUrlCacheLoaded(context: Context)
+    {
+        if (urlCacheLoaded) {return}
+        urlCache.clear()
+        urlCache.putAll(readUrlCacheFile(urlCacheFile(context)))
+        urlCacheLoaded = true
+    }
+
+    internal fun readUrlCacheFile(file: File): LinkedHashMap<String, CachedStreamEntry>
+    {
+        val entries = LinkedHashMap<String, CachedStreamEntry>()
+        if (!file.isFile) {return entries}
+
+        runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val keys = root.keys()
+            while (keys.hasNext())
+            {
+                val key = keys.next()
+                val obj = root.optJSONObject(key) ?: continue
+                val url = obj.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val isHls = obj.optBoolean("isHls", true)
+                val lastAccessedMs = obj.optLong("lastAccessedMs", 0L)
+                entries[key] = CachedStreamEntry(url = url, isHls = isHls, lastAccessedMs = lastAccessedMs)
+            }
+        }
+        return entries
+    }
+
+    internal fun writeUrlCacheFile(file: File, entries: Map<String, CachedStreamEntry>)
+    {
+        runCatching {
+            val parent = file.parentFile ?: return
+            if (!parent.isDirectory && !parent.mkdirs()) {return}
+
+            val root = JSONObject()
+            entries.forEach { (key, entry) ->
+                val obj = JSONObject()
+                obj.put("url", entry.url)
+                obj.put("isHls", entry.isHls)
+                obj.put("lastAccessedMs", entry.lastAccessedMs)
+                root.put(key, obj)
+            }
+
+            val tempFile = File(parent, ".${file.name}.tmp")
+            tempFile.writeText(root.toString(), Charsets.UTF_8)
+            if (!tempFile.renameTo(file))
+            {
+                file.writeText(root.toString(), Charsets.UTF_8)
+                tempFile.delete()
+            }
+        }
+    }
+
+    internal fun pruneUrlCache(entries: MutableMap<String, CachedStreamEntry>, maxEntries: Int)
+    {
+        if (entries.size <= maxEntries) {return}
+        val excess = entries.size - maxEntries
+        entries.entries
+            .sortedWith(compareBy<Map.Entry<String, CachedStreamEntry>> { it.value.lastAccessedMs }.thenBy { it.key })
+            .take(excess)
+            .map { it.key }
+            .forEach { entries.remove(it) }
     }
 
     private fun buildSearchUrl(music: YosMediaItem, albumName: String): String?
@@ -184,20 +559,35 @@ object AnimatedArtworkLibrary
         }
     }
 
-    private suspend fun resolveMp4Url(hlsUrl: String): String?
+    private suspend fun resolveRemoteStream(
+        hlsUrl: String,
+        quality: AnimatedArtworkQuality,
+        resolveMp4: Boolean,
+        allowHevc: Boolean = true
+    ): ResolvedRemoteStream?
     {
         return try
         {
             val masterPlaylistText = readUrlText(hlsUrl)
-            val mediaPlaylistUrl = pickBestStreamUrl(masterPlaylistText, hlsUrl)
+            // MediaMuxer added MP4 HEVC muxing in Android 7.0 (API 24); stream-only mode plays HLS directly.
+            val canUseHevc = allowHevc &&
+                deviceSupportsHevc(quality.maxDimension) &&
+                (!resolveMp4 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+            val selectedVariant = pickBestStreamVariant(masterPlaylistText, hlsUrl, quality, preferHevc = canUseHevc)
 
-            if (mediaPlaylistUrl == null)
+            if (selectedVariant == null)
             {
-                extractMappedMp4Url(masterPlaylistText, hlsUrl)
+                val directMp4 = extractMappedMp4Url(masterPlaylistText, hlsUrl) ?: return null
+                ResolvedRemoteStream(streamUrl = directMp4, isHls = false, mp4Url = directMp4, isHevc = false)
+            }
+            else if (!resolveMp4)
+            {
+                ResolvedRemoteStream(streamUrl = selectedVariant.url, isHls = true, mp4Url = null, isHevc = selectedVariant.isHevc)
             }
             else
             {
-                extractMappedMp4Url(readUrlText(mediaPlaylistUrl), mediaPlaylistUrl)
+                val mp4Url = extractMappedMp4Url(readUrlText(selectedVariant.url), selectedVariant.url)
+                ResolvedRemoteStream(streamUrl = selectedVariant.url, isHls = true, mp4Url = mp4Url, isHevc = selectedVariant.isHevc)
             }
         }
         catch (cancellationException: CancellationException)
@@ -210,7 +600,22 @@ object AnimatedArtworkLibrary
         }
     }
 
-    internal fun pickBestStreamUrl(masterPlaylistText: String, masterPlaylistUrl: String): String?
+    internal fun pickBestStreamUrl(
+        masterPlaylistText: String,
+        masterPlaylistUrl: String,
+        quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM,
+        preferHevc: Boolean = deviceSupportsHevc(quality.maxDimension)
+    ): String?
+    {
+        return pickBestStreamVariant(masterPlaylistText, masterPlaylistUrl, quality, preferHevc)?.url
+    }
+
+    private fun pickBestStreamVariant(
+        masterPlaylistText: String,
+        masterPlaylistUrl: String,
+        quality: AnimatedArtworkQuality,
+        preferHevc: Boolean
+    ): StreamVariant?
     {
         val playlistLines = masterPlaylistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         val streamVariants = mutableListOf<StreamVariant>()
@@ -220,22 +625,83 @@ object AnimatedArtworkLibrary
 
             val streamPath = playlistLines.getOrNull(index + 1)?.takeIf { !it.startsWith("#") } ?: return@forEachIndexed
             val resolution = resolutionRegex.find(line)?.groupValues
-            val pixelCount = if (resolution != null) {resolution[1].toInt() * resolution[2].toInt()} else {0}
-            val bandwidth = bandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            val width = resolution?.getOrNull(1)?.toIntOrNull() ?: 0
+            val height = resolution?.getOrNull(2)?.toIntOrNull() ?: 0
+            val maxDimension = maxOf(width, height)
+            val pixelCount = width * height
+            val bandwidth = averageBandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: bandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: 0L
+            val codecs = codecsRegex.find(line)?.groupValues?.getOrNull(1).orEmpty()
+            val videoRange = videoRangeRegex.find(line)?.groupValues?.getOrNull(1).orEmpty()
+
+            val isHdr = videoRange.equals("PQ", ignoreCase = true) ||
+                videoRange.equals("HLG", ignoreCase = true) ||
+                codecs.contains("dvh1", ignoreCase = true) ||
+                codecs.contains("dvhe", ignoreCase = true)
+            val isHevc = codecs.contains("hvc1", ignoreCase = true) || codecs.contains("hev1", ignoreCase = true)
+            val isAvc = codecs.contains("avc1", ignoreCase = true)
 
             streamVariants += StreamVariant(
                 url = absoluteUrl(masterPlaylistUrl, streamPath),
-                isAvc = line.contains("avc1", ignoreCase = true),
+                isAvc = isAvc,
+                isHevc = isHevc,
+                isHdr = isHdr,
+                maxDimension = maxDimension,
                 pixelCount = pixelCount,
                 bandwidth = bandwidth
             )
         }
 
-        return streamVariants
-            .filter { it.isAvc }
-            .ifEmpty { streamVariants }
-            .maxWithOrNull(compareBy<StreamVariant> { it.pixelCount }.thenBy { it.bandwidth })
-            ?.url
+        if (streamVariants.isEmpty()) {return null}
+
+        val sdrVariants = streamVariants.filterNot { it.isHdr }
+        if (sdrVariants.isEmpty()) {return null}
+
+        val compatibleVariants = if (preferHevc) sdrVariants else sdrVariants.filterNot { it.isHevc }
+        if (compatibleVariants.isEmpty()) {return null}
+
+        val withinCap = compatibleVariants.filter { it.maxDimension in 1..quality.maxDimension }
+
+        val targetResolutionPool = if (withinCap.isNotEmpty())
+        {
+            val bestPixels = withinCap.maxOf { it.pixelCount }
+            withinCap.filter { it.pixelCount == bestPixels }
+        }
+        else
+        {
+            val knownResolution = compatibleVariants.filter { it.pixelCount > 0 }
+            if (knownResolution.isNotEmpty())
+            {
+                val smallestPixels = knownResolution.minOf { it.pixelCount }
+                knownResolution.filter { it.pixelCount == smallestPixels }
+            }
+            else
+            {
+                compatibleVariants
+            }
+        }
+
+        val preferredCodecPool = selectPreferredCodecPool(targetResolutionPool, preferHevc)
+        return preferredCodecPool
+            .minByOrNull { effectiveBandwidth(it.bandwidth) }
+    }
+
+    private fun selectPreferredCodecPool(variants: List<StreamVariant>, preferHevc: Boolean): List<StreamVariant>
+    {
+        if (preferHevc)
+        {
+            val hevc = variants.filter { it.isHevc }
+            if (hevc.isNotEmpty()) {return hevc}
+        }
+        val avc = variants.filter { it.isAvc }
+        if (avc.isNotEmpty()) {return avc}
+        return variants
+    }
+
+    private fun effectiveBandwidth(bandwidth: Long): Long
+    {
+        return if (bandwidth > 0L) bandwidth else Long.MAX_VALUE
     }
 
     internal fun extractMappedMp4Url(mediaPlaylistText: String, mediaPlaylistUrl: String): String?
@@ -302,12 +768,17 @@ object AnimatedArtworkLibrary
         return outputStream.toByteArray()
     }
 
-    private suspend fun downloadFile(sourceUrl: String, destinationFile: File): Boolean
+    private suspend fun downloadFile(
+        sourceUrl: String,
+        destinationFile: File,
+        maxDownloadBytes: Long
+    ): DownloadResult
     {
-        if (destinationFile.exists()) {return false}
+        if (destinationFile.exists()) {return DownloadResult.FAILED}
+        if (maxDownloadBytes <= 0L) {return DownloadResult.FAILED}
 
-        val destinationDirectory = destinationFile.parentFile ?: return false
-        if (!destinationDirectory.isDirectory && !destinationDirectory.mkdirs()) {return false}
+        val destinationDirectory = destinationFile.parentFile ?: return DownloadResult.FAILED
+        if (!destinationDirectory.isDirectory && !destinationDirectory.mkdirs()) {return DownloadResult.FAILED}
 
         val temporaryFile = File(destinationDirectory, ".${destinationFile.name}.tmp")
         val normalizedTemporaryFile = File(destinationDirectory, ".${destinationFile.name}.normalized.tmp")
@@ -325,8 +796,9 @@ object AnimatedArtworkLibrary
             connection.requestMethod = "GET"
 
             val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {return false}
-            if (connection.contentLength > MaximumArtworkBytes) {return false}
+            if (responseCode !in 200..299) {return DownloadResult.FAILED}
+            val contentLength = connection.contentLength
+            if (contentLength > 0 && contentLength.toLong() > maxDownloadBytes) {return DownloadResult.FAILED}
 
             connection.inputStream.use { inputStream ->
                 temporaryFile.outputStream().use { outputStream ->
@@ -339,18 +811,33 @@ object AnimatedArtworkLibrary
                         val bytesRead = inputStream.read(buffer)
                         if (bytesRead < 0) {break}
                         totalBytes += bytesRead
-                        if (totalBytes > MaximumArtworkBytes) {return false}
+                        if (totalBytes > maxDownloadBytes) {return DownloadResult.FAILED}
                         outputStream.write(buffer, 0, bytesRead)
                     }
                 }
             }
 
-            if (temporaryFile.length() == 0L) {return false}
-            if (!normalizeMp4File(temporaryFile, normalizedTemporaryFile)) {return false}
-            if (destinationFile.exists()) {return false}
+            if (temporaryFile.length() == 0L) {return DownloadResult.FAILED}
+            if (!normalizeMp4File(temporaryFile, normalizedTemporaryFile)) {return DownloadResult.MUX_FAILED}
 
-            completed = normalizedTemporaryFile.renameTo(destinationFile)
-            return completed
+            completed = cacheEvictionMutex.withLock {
+                val currentMaxCacheBytes = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb
+                    .coerceIn(CacheLimitMinMb, CacheLimitMaxMb)
+                    .toLong() * BytesPerMegabyte
+                if (currentMaxCacheBytes <= 0L || normalizedTemporaryFile.length() > currentMaxCacheBytes)
+                {
+                    return@withLock false
+                }
+                if (destinationFile.exists()) {return@withLock false}
+                val renamed = normalizedTemporaryFile.renameTo(destinationFile)
+                if (renamed)
+                {
+                    destinationFile.setLastModified(System.currentTimeMillis())
+                    evictCacheToLimit(destinationDirectory, currentMaxCacheBytes, protectedFile = destinationFile)
+                }
+                renamed
+            }
+            return if (completed) DownloadResult.SUCCESS else DownloadResult.FAILED
         }
         catch (cancellationException: CancellationException)
         {
@@ -358,7 +845,7 @@ object AnimatedArtworkLibrary
         }
         catch (_: Exception)
         {
-            return false
+            return DownloadResult.FAILED
         }
         finally
         {
@@ -378,11 +865,11 @@ object AnimatedArtworkLibrary
         normalizedTemporaryFile.delete()
         backupFile.delete()
 
-        if (!normalizeMp4File(artworkFile, normalizedTemporaryFile)) {return true}
+        if (!normalizeMp4File(artworkFile, normalizedTemporaryFile)) {return artworkFile.isFile && artworkFile.length() > 0L}
         if (!artworkFile.renameTo(backupFile))
         {
             normalizedTemporaryFile.delete()
-            return true
+            return artworkFile.isFile && artworkFile.length() > 0L
         }
 
         if (!normalizedTemporaryFile.renameTo(artworkFile))
