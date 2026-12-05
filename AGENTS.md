@@ -24,3 +24,16 @@ gh pr create --body-file body.md \
 ```
 
 The repo is public and the app shows whatever music is on the device: song titles, artists, album art, playlist names. Take screenshots with a test library of royalty-free or self-made tracks, not someone's personal collection.
+
+## Cloud machines for KVM and GPU tests
+
+`devbox`, the dev server agents run on, is an EC2 t4g.2xlarge ARM instance in ap-south-1 with no KVM and no GPU. The Android Emulator won't run here, and Redroid can't decode H.264 video or run hardware-accelerated tests. Checking that animated album covers actually play is one thing you can't do on devbox.
+
+When a test needs KVM or a GPU, you can launch an AWS machine on demand. devbox's IAM role, `claude-devbox`, can launch bare-metal instances (`*.metal`, such as c5.metal, which has KVM) and GPU instances (g4dn, g5, g5g) in ap-south-1 only. Tag every instance you launch `owner=claude-devbox`. The role can only stop or terminate instances that carry that tag. Put the machine in security group `sg-0b18982b971e579bb` (claude-kvm-sg) on devbox's subnet, and reach it over its private IP.
+
+Use the `cloud-kvm` helper on devbox (`cloud-kvm up`, `cloud-kvm status`, `cloud-kvm down`) and the `cloud-kvm` skill in `~/.claude/skills/` rather than launching instances by hand. Both are still being built, so run `cloud-kvm --help` or read the skill for current usage.
+
+1. Launch one only for a real KVM or GPU need. A bare-metal instance costs about $4 to $5 an hour on demand.
+2. Prefer spot. It's enabled on the account and costs less.
+3. Every machine must terminate itself after 2 hours at most.
+4. Run `cloud-kvm down` as soon as you're finished.
