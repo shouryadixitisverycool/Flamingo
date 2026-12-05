@@ -315,11 +315,11 @@ fun NowPlaying(
                 showNowPlaying() &&
                 lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
         }
-        // Phones show animated covers full width with a faded bottom edge. The large-screen
-        // landscape layout keeps them inside the square cover card.
+        // In portrait, animated covers play full width with a faded bottom edge. In landscape,
+        // on any screen size, they stay inside the square cover card: a full-width video there
+        // would be cropped to a thin strip.
         val configuration = LocalConfiguration.current
-        val largeScreenLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            configuration.smallestScreenWidthDp >= 600
+        val fullBleedAnimatedCover = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
         val animatedAlbumCoverState = rememberAnimatedAlbumCoverState()
 
         YosWrapper {
@@ -328,7 +328,7 @@ fun NowPlaying(
                 music = { thisMusicPlaying.value },
                 isPlaying = isPlayingStatusLambda,
                 active = animatedAlbumCoverActive,
-                allowTall = !largeScreenLandscape
+                allowTall = fullBleedAnimatedCover
             )
         }
 
@@ -391,7 +391,7 @@ fun NowPlaying(
         }
 
         // 动态封面全屏背景
-        if (!largeScreenLandscape) {
+        if (fullBleedAnimatedCover) {
             YosWrapper {
                 AnimatedAlbumCoverBackdrop(
                     state = animatedAlbumCoverState,
@@ -529,7 +529,7 @@ fun NowPlaying(
                                                 music = { thisMusicPlaying.value },
                                                 isPlaying = isPlayingStatusLambda,
                                                 animatedAlbumCoverState = animatedAlbumCoverState,
-                                                fullBleedAnimatedCover = !largeScreenLandscape
+                                                fullBleedAnimatedCover = fullBleedAnimatedCover
                                             )
                                             AnimatedContent(
                                                 targetState = thisMusicPlaying.value,

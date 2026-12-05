@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -83,7 +84,7 @@ fun rememberAnimatedAlbumCoverState(): AnimatedAlbumCoverState = remember { Anim
  * Finds the animated cover for [music] and runs a muted, looping player for it while [active].
  *
  * [allowTall] picks the `.tall` video when one exists. Pass false where the cover stays in its
- * square card, such as the large-screen landscape layout.
+ * square card, as in landscape.
  */
 @Composable
 fun AnimatedAlbumCoverPlayback(
@@ -184,10 +185,11 @@ fun AnimatedAlbumCoverPlayback(
     }
 
     // Read play state in a flow, not in composition, so play/pause doesn't recompose callers.
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
     LaunchedEffect(state.player)
     {
         val player = state.player ?: return@LaunchedEffect
-        snapshotFlow { isPlaying() }.collect { playing ->
+        snapshotFlow { currentIsPlaying() }.collect { playing ->
             player.playWhenReady = playing
         }
     }
@@ -195,7 +197,7 @@ fun AnimatedAlbumCoverPlayback(
 
 /**
  * Draws the animated cover inside the square cover card. Use it where the card is the only
- * surface, such as the large-screen landscape layout.
+ * surface, as in landscape.
  */
 @Composable
 fun BoxScope.AnimatedAlbumCoverOverlay(state: AnimatedAlbumCoverState)
@@ -218,7 +220,9 @@ fun AnimatedAlbumCoverBackdrop(
 )
 {
     // Keyed on the page only. The video view inside must exist before the first frame can
-    // render, and AnimatedAlbumCoverVideo fades itself in once it does.
+    // render, and AnimatedAlbumCoverVideo fades itself in once it does. Leaving the Album page
+    // releases the player in the same frame, so the video cuts out rather than fading, the way
+    // the in-card video always did. The card snaps back underneath, so nothing goes blank.
     val backdropAlpha = animateFloatAsState(
         targetValue = if (visible()) {1f} else {0f},
         animationSpec = tween(durationMillis = 300),
@@ -245,10 +249,13 @@ fun AnimatedAlbumCoverBackdrop(
             }
             .graphicsLayer {
                 alpha = backdropAlpha.value
-                compositingStrategy = CompositingStrategy.Offscreen
+                // Most songs have no animated cover. Skip the offscreen layer and the fade mask
+                // then, since they'd cost a full-width buffer for transparent pixels.
+                compositingStrategy = if (state.player != null) {CompositingStrategy.Offscreen} else {CompositingStrategy.Auto}
             }
             .drawWithContent {
                 drawContent()
+                if (state.player == null) {return@drawWithContent}
                 val fadeStart = if (state.isTall) {TallFadeStart} else {SquareFadeStart}
                 val fadeEnd = if (state.isTall) {TallFadeEnd} else {1f}
                 drawRect(
