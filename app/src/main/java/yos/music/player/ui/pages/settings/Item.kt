@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import io.github.alexzhirkevich.cupertino.CupertinoSwitch
 import io.github.alexzhirkevich.cupertino.CupertinoSwitchDefaults
 import io.github.alexzhirkevich.cupertino.theme.CupertinoColors
-import io.github.alexzhirkevich.cupertino.theme.CupertinoTheme
 import io.github.alexzhirkevich.cupertino.theme.systemGreen
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
@@ -156,11 +155,11 @@ fun SwitchItem(
             // shrinks its layout slot so switch rows stay compact; it overflows 3dp each side.
             modifier = Modifier.height(25.dp),
             enabled = enabled,
-            // DefaultItem already fades disabled rows. Keep the normal track colors here
-            // so the switch isn't faded twice (the library default is 33% alpha).
+            // DefaultItem already fades disabled rows. Keep the normal checked track color here
+            // so on-switches aren't faded twice (the library default multiplies checked by 0.33,
+            // while disabledUncheckedTrackColor already matches uncheckedTrackColor).
             colors = CupertinoSwitchDefaults.colors(
                 disabledCheckedTrackColor = CupertinoColors.systemGreen,
-                disabledUncheckedTrackColor = CupertinoTheme.colorScheme.opaqueSeparator,
             ),
         )
     }

@@ -1222,16 +1222,16 @@ class PlaybackFadeEngineTest {
     }
 
     @Test
-    fun chainedTransitionsWithinDipResolveSequentiallyAndOnlyFirstSeesAutoAdvance() {
+    fun chainedTransitionsWithinDipResolveSequentiallyAndOnlyFirstSeesBoundary() {
         val h = createHarness()
-        val seenAutoAdvanced = mutableListOf<Boolean>()
+        val seenBoundaries = mutableListOf<DipBoundary>()
         val isFirstFlags = mutableListOf<Boolean>()
 
         // Queue two commands within the same 120ms dip while a natural track end happens.
         isFirstFlags += !h.engine.hasPendingTransitions
-        h.engine.transition { autoAdvanced -> seenAutoAdvanced += autoAdvanced }
+        h.engine.transition { boundary -> seenBoundaries += boundary }
         isFirstFlags += !h.engine.hasPendingTransitions
-        h.engine.transition { autoAdvanced -> seenAutoAdvanced += autoAdvanced }
+        h.engine.transition { boundary -> seenBoundaries += boundary }
 
         assertEquals(listOf(true, false), isFirstFlags)
 
@@ -1239,8 +1239,18 @@ class PlaybackFadeEngineTest {
         h.main.emitExternalTrackChange(1) // MEDIA_ITEM_TRANSITION_REASON_AUTO
         h.scheduler.advanceAndRun(100L)
 
-        // Only the first queued command sees autoAdvanced = true; chained commands see false.
-        assertEquals(listOf(true, false), seenAutoAdvanced)
+        // Only the first queued command sees DipBoundary.AUTO; chained commands see NONE.
+        assertEquals(listOf(DipBoundary.AUTO, DipBoundary.NONE), seenBoundaries)
+
+        // Repeat-one loop during the dip delivers DipBoundary.REPEAT to the first action only.
+        h.scheduler.advanceAndRun(300L)
+        seenBoundaries.clear()
+        h.engine.transition { boundary -> seenBoundaries += boundary }
+        h.engine.transition { boundary -> seenBoundaries += boundary }
+        h.scheduler.advanceAndRun(50L)
+        h.main.emitExternalTrackChange(1, reason = Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+        h.scheduler.advanceAndRun(100L)
+        assertEquals(listOf(DipBoundary.REPEAT, DipBoundary.NONE), seenBoundaries)
     }
 
     @Test
@@ -1277,18 +1287,20 @@ class PlaybackFadeEngineTest {
         assertEquals(1, h.tails[0].playCalls)
         assertEquals(1f, h.tails[0].volume, eps)
 
-        // Next track finishes buffering after 1600ms -> 400ms (< MIN_DURATION_MS) remains.
-        h.scheduler.advanceAndRun(1_600L)
+        // Next track finishes buffering after 1900ms -> 100ms (< TRANSITION_IN_MS) remains.
+        h.scheduler.advanceAndRun(1_900L)
         main.playbackState = Player.STATE_READY
         main.emitIsPlaying(true)
 
-        // Tail must still be playing and ramping down smoothly instead of hard-cut to 0f.
+        // Both crossfadeIn and tailFade share the 100ms equal-power ramp so power stays ~1.
         assertEquals(0, h.tails[0].stopCalls)
-        h.scheduler.advanceAndRun(125L)
+        h.scheduler.advanceAndRun(48L)
+        val power = main.volume * main.volume + h.tails[0].volume * h.tails[0].volume
+        assertEquals(1f, power, 0.05f)
         assertTrue("Expected tail mid-ramp, got ${h.tails[0].volume}", h.tails[0].volume in 0.1f..0.95f)
 
-        // After TRANSITION_IN_MS (250ms), tail finishes fading out and stops cleanly.
-        h.scheduler.advanceAndRun(160L)
+        // After 100ms, both ramps complete together and the tail stops cleanly.
+        h.scheduler.advanceAndRun(70L)
         assertEquals(1, h.tails[0].stopCalls)
         assertEquals(1f, main.volume, eps)
     }

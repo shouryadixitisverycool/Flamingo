@@ -73,6 +73,7 @@ import yos.music.player.code.MediaController.onServiceRunning
 import yos.music.player.code.utils.lrc.YosLrcFactory
 import yos.music.player.code.utils.lrc.YosParsedLyricData
 import yos.music.player.code.utils.lrc.YosTtmlFactory
+import yos.music.player.code.utils.player.DipBoundary
 import yos.music.player.code.utils.player.FadeExo.fadePlay
 import yos.music.player.code.utils.player.PlatformAudioBecomingNoisyMonitor
 import yos.music.player.code.utils.player.PlatformAudioFocusControl
@@ -1384,8 +1385,8 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekTo(positionMs: Long) {
                 val isFirst = !engine.hasPendingTransitions
                 val targetIndex = if (isFirst) player.currentMediaItemIndex else C.INDEX_UNSET
-                engine.transition { autoAdvanced ->
-                    if (autoAdvanced && targetIndex in 0 until player.mediaItemCount) {
+                engine.transition { boundary ->
+                    if (boundary == DipBoundary.AUTO && targetIndex in 0 until player.mediaItemCount) {
                         player.seekTo(targetIndex, positionMs)
                     } else {
                         player.seekTo(positionMs)
@@ -1399,8 +1400,8 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekToDefaultPosition() {
                 val isFirst = !engine.hasPendingTransitions
                 val targetIndex = if (isFirst) player.currentMediaItemIndex else C.INDEX_UNSET
-                engine.transition { autoAdvanced ->
-                    if (autoAdvanced && targetIndex in 0 until player.mediaItemCount) {
+                engine.transition { boundary ->
+                    if (boundary == DipBoundary.AUTO && targetIndex in 0 until player.mediaItemCount) {
                         player.seekToDefaultPosition(targetIndex)
                     } else {
                         player.seekToDefaultPosition()
@@ -1419,8 +1420,8 @@ class YosPlaybackService : MediaSessionService() {
                 } else {
                     0L
                 }
-                engine.transition { autoAdvanced ->
-                    if (autoAdvanced && targetIndex in 0 until player.mediaItemCount) {
+                engine.transition { boundary ->
+                    if (boundary != DipBoundary.NONE && targetIndex in 0 until player.mediaItemCount) {
                         player.seekTo(targetIndex, targetPos)
                     } else {
                         player.seekBack()
@@ -1439,8 +1440,8 @@ class YosPlaybackService : MediaSessionService() {
                 } else {
                     0L
                 }
-                engine.transition { autoAdvanced ->
-                    if (autoAdvanced && targetIndex in 0 until player.mediaItemCount) {
+                engine.transition { boundary ->
+                    if (boundary != DipBoundary.NONE && targetIndex in 0 until player.mediaItemCount) {
                         player.seekTo(targetIndex, targetPos)
                     } else {
                         player.seekForward()
@@ -1458,9 +1459,9 @@ class YosPlaybackService : MediaSessionService() {
                 } else {
                     false
                 }
-                engine.transition { autoAdvanced ->
+                engine.transition { boundary ->
                     if (isFirst) {
-                        if (autoAdvanced) {
+                        if (boundary == DipBoundary.AUTO) {
                             if (restartCurrent && targetIndex in 0 until player.mediaItemCount) {
                                 player.seekTo(targetIndex, 0L)
                             } else if (prevIndex in 0 until player.mediaItemCount) {
@@ -1482,8 +1483,8 @@ class YosPlaybackService : MediaSessionService() {
             override fun seekToPreviousMediaItem() {
                 val isFirst = !engine.hasPendingTransitions
                 val prevIndex = if (isFirst) player.previousMediaItemIndex else C.INDEX_UNSET
-                engine.transition { autoAdvanced ->
-                    if (autoAdvanced && prevIndex in 0 until player.mediaItemCount) {
+                engine.transition { boundary ->
+                    if (boundary == DipBoundary.AUTO && prevIndex in 0 until player.mediaItemCount) {
                         player.seekToDefaultPosition(prevIndex)
                     } else {
                         player.seekToPreviousMediaItem()
