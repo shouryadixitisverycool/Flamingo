@@ -211,6 +211,7 @@ object MusicLibrary {
         }
 
         val albums: List<String> by lazy { albumSongs.keys.toList() }
+        val albumsByDateAdded: List<String> by lazy { rankAlbumsByDateAdded(albumSongs) }
         val artists: List<String> by lazy { artistSongs.keys.toList() }
     }
 
@@ -232,6 +233,14 @@ object MusicLibrary {
 
     val albums: List<String>
         get() = index().albums
+
+    /** Albums newest first by MediaStore date added. See [rankAlbumsByDateAdded]. */
+    val albumsByDateAdded: List<String>
+        get() = index().albumsByDateAdded
+
+    /** Pinned albums that are in the library, deduplicated and in pin order. */
+    val pinnedAlbums: List<String>
+        get() = presentPinnedAlbums(index().albumSongs.keys, AlbumPinLibrary.pinnedAlbums)
 
     /** O(1) replacement for `songs.firstOrNull { it.uri == uri }`. */
     fun songForUri(uri: Uri?): YosMediaItem? = uri?.let { index().songsByUri[it] }
