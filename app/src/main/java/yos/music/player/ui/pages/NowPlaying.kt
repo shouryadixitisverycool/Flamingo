@@ -48,6 +48,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -78,6 +80,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -110,6 +113,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -118,6 +122,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.offset
@@ -135,7 +142,9 @@ import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavController
 import com.blankj.utilcode.util.TimeUtils
+import com.google.accompanist.insets.LocalWindowInsets
 import com.google.accompanist.insets.navigationBarsHeight
+import com.google.accompanist.insets.navigationBarsPadding
 import com.google.accompanist.insets.statusBarsHeight
 import com.google.accompanist.insets.statusBarsPadding
 import kotlinx.coroutines.Dispatchers
@@ -400,6 +409,148 @@ fun NowPlaying(
                 }
             }
 
+            val onTranslationClick = {
+                Vibrator.click(context)
+                translation.value = !translation.value
+                showControl.value = true
+                lastClickTime.longValue = TimeUtils.getNowMills()
+                SettingsLibrary.NowPlayingTranslation = translation.value
+            }
+
+            // Shared by the phone and large-landscape layouts.
+            val playerControl: @Composable (Modifier) -> Unit = { modifier ->
+                PlayerControl(
+                    isPlayingLambda = isPlayingStatusLambda,
+                    isPlayingOnChanged = isPlayingOnChanged,
+                    onPrevious = {
+                        mediaControl?.seekToPreviousMediaItem()
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                    onStatus = { status ->
+                        if (status) {
+                            mediaControl?.fadePlay()
+                        } else {
+                            mediaControl?.fadePause()
+                        }
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                    onNext = {
+                        mediaControl?.seekToNextMediaItem()
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                    onSeek = { position ->
+                        mediaControl?.seekTo(position.toLong())
+                    },
+                    onLyrics = {
+                        if (nowPageLambda() == Lyric) {
+                            nowPageOnChanged(Album)
+                        } else {
+                            nowPageOnChanged(Lyric)
+                        }
+                    },
+                    onPlaylist = {
+                        if (nowPageLambda() == PlayingList) {
+                            nowPageOnChanged(Album)
+                        } else {
+                            nowPageOnChanged(PlayingList)
+                        }
+                    },
+                    nowPage = {
+                        nowPageLambda()
+                    },
+                    onSlider = {
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                    modifier = modifier,
+                    onWhile = {
+                        shuffleModeEnabled.value =
+                            queueShuffleEnabled.value
+                        repeatMode.intValue =
+                            mediaControl?.repeatMode ?: REPEAT_MODE_OFF
+                    })
+            }
+
+            if (isLargeLandscape()) {
+                YosWrapper {
+                    NowPlayingHandle()
+                }
+                LargeLandscapeNowPlaying(
+                    nowPage = nowPageLambda,
+                    artwork = {
+                        Album(
+                            modifier = Modifier,
+                            music = { thisMusicPlaying.value },
+                            // The cover stays on screen on every page here.
+                            animatedAlbumCoverActive = {
+                                showNowPlaying() &&
+                                    lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+                            },
+                            isPlaying = isPlayingStatusLambda
+                        )
+                    },
+                    titleRow = {
+                        NowPlayingTitleRow(
+                            music = { thisMusicPlaying.value },
+                            navController = navController,
+                            onMinimizeNowPlaying = onMinimizeNowPlaying
+                        )
+                    },
+                    controls = playerControl,
+                    lyrics = {
+                        Lyric(
+                            lrcEntries = { lrcEntries.value },
+                            lineEndTimes = { lyricLineEndTimes },
+                            lineTransliterations = { lyricLineTransliterations },
+                            lineSubtitles = { lyricLineSubtitles },
+                            isTtmlLyrics = { isTtmlLyrics.value },
+                            // Nothing overlays this pane, so YosLyricView takes its full
+                            // height. fadeBottomEdge picks the mask.
+                            weightLambda = { false },
+                            translationLambda = { translation.value },
+                            // The pane is only composed while lyrics are shown or fading
+                            // out, so there's no page check here: the clock keeps running
+                            // through the fade-out.
+                            liveTimeActiveLambda = {
+                                isSheetVisible() &&
+                                    lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+                            },
+                            onBackClick = {},
+                            mainViewModel = mainViewModel,
+                            mediaViewModel = mediaViewModel,
+                            topSpacing = 20.dp,
+                            topSpacingIncludesStatusBar = false,
+                            fadeBottomEdge = true
+                        )
+                    },
+                    translationButton = {
+                        TranslationButton(
+                            translationLambda = { translation.value },
+                            enabled = lyricSecondaryTextAvailable.value,
+                            onClick = onTranslationClick
+                        )
+                    },
+                    queue = {
+                        PlayingList(
+                            shuffleModeEnabledLambda = { shuffleModeEnabled.value },
+                            shuffleModeOnChanged = { shuffleModeSet ->
+                                shuffleModeEnabled.value = shuffleModeSet
+                            },
+                            repeatModeLambda = { repeatMode.intValue },
+                            repeatModeOnChanged = { repeatModeSet ->
+                                repeatMode.intValue = repeatModeSet
+                            },
+                            thisMusicPlayingLambda = { thisMusicPlaying.value },
+                            listHeightFraction = 1f
+                        )
+                    }
+                )
+                return@YosWrapper
+            }
+
             // 歌词
             YosWrapper {
 
@@ -442,25 +593,7 @@ fun NowPlaying(
 
             // 这是小把手
             YosWrapper {
-                Column(Modifier.fillMaxWidth()) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(top = 20.dp), contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            Modifier
-                                .overlayEffect()
-                                .size(
-                                    width = 32.dp,
-                                    height = 4.5.dp
-                                )
-                                .background(Color(0x4DFFFFFF), RoundedCornerShape(2.25.dp))
-                                .clip(RoundedCornerShape(2.25.dp))
-                        )
-                    }
-                }
+                NowPlayingHandle()
             }
 
             // 主 View
@@ -497,50 +630,11 @@ fun NowPlaying(
                                                 animatedAlbumCoverActive = animatedAlbumCoverActive,
                                                 isPlaying = isPlayingStatusLambda
                                             )
-                                            AnimatedContent(
-                                                targetState = thisMusicPlaying.value,
-                                                transitionSpec = {
-                                                    fadeIn() togetherWith fadeOut()
-                                                }, modifier = Modifier.padding(horizontal = 32.dp)
-                                            ) {
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .weight(1f)
-                                                            .padding(end = 15.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = it?.title
-                                                                ?: defaultTitle,/*
-                                                        fontWeight = FontWeight.Bold,*/
-                                                            fontSize = 19.5.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            fontWeight = FontWeight.Medium
-                                                        )
-                                                        Text(
-                                                            text = it?.artistsName
-                                                                ?: defaultArtistsName,
-                                                            fontSize = 18.5.sp,
-                                                            modifier = Modifier.overlayEffect(),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            color = Color.White.copy(alpha = 0.35f)
-                                                        )
-                                                    }
-
-                                                    YosWrapper {
-                                                        ActionButtonsRow(navController, onMinimizeNowPlaying) {
-                                                            it
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            NowPlayingTitleRow(
+                                                music = { thisMusicPlaying.value },
+                                                navController = navController,
+                                                onMinimizeNowPlaying = onMinimizeNowPlaying
+                                            )
                                         }
                                     }
                                 }
@@ -682,108 +776,16 @@ fun NowPlaying(
                                             horizontalArrangement = Arrangement.End
                                         ) {
                                             YosWrapper {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .overlayEffect()
-                                                        .alpha(0.4f)
-                                                        .clickable(
-                                                            enabled = translationButtonEnabled.value,
-                                                            onClick = {
-                                                                Vibrator.click(context)
-                                                                translation.value =
-                                                                    !translation.value
-                                                                showControl.value = true
-                                                                lastClickTime.longValue =
-                                                                    TimeUtils.getNowMills()
-                                                                SettingsLibrary.NowPlayingTranslation =
-                                                                    translation.value
-                                                            },
-                                                            indication = null,
-                                                            interactionSource = remember { MutableInteractionSource() }),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    AnimatedContent(
-                                                        targetState = translation.value,
-                                                        transitionSpec = {
-                                                            fadeIn() togetherWith fadeOut()
-                                                        }) {
-                                                        if (it) {
-                                                            Icon(
-                                                                painterResource(id = R.drawable.ic_nowplaying_translateon),
-                                                                contentDescription = null,
-                                                                tint = Color.Unspecified,
-                                                                modifier = Modifier
-                                                                    .size(30.dp)
-                                                            )
-                                                        } else {
-                                                            Icon(
-                                                                painterResource(id = R.drawable.ic_nowplaying_translate),
-                                                                contentDescription = null,
-                                                                tint = Color.Unspecified,
-                                                                modifier = Modifier
-                                                                    .size(30.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                                TranslationButton(
+                                                    translationLambda = { translation.value },
+                                                    enabled = translationButtonEnabled.value,
+                                                    onClick = onTranslationClick
+                                                )
                                             }
                                         }
                                     }
 
-                                    PlayerControl(
-                                        isPlayingLambda = isPlayingStatusLambda,
-                                        isPlayingOnChanged = isPlayingOnChanged,
-                                        onPrevious = {
-                                            mediaControl?.seekToPreviousMediaItem()
-                                            showControl.value = true
-                                            lastClickTime.longValue = TimeUtils.getNowMills()
-                                        },
-                                        onStatus = { status ->
-                                            if (status) {
-                                                mediaControl?.fadePlay()
-                                            } else {
-                                                mediaControl?.fadePause()
-                                            }
-                                            showControl.value = true
-                                            lastClickTime.longValue = TimeUtils.getNowMills()
-                                        },
-                                        onNext = {
-                                            mediaControl?.seekToNextMediaItem()
-                                            showControl.value = true
-                                            lastClickTime.longValue = TimeUtils.getNowMills()
-                                        },
-                                        onSeek = { position ->
-                                            mediaControl?.seekTo(position.toLong())
-                                        },
-                                        onLyrics = {
-                                            if (nowPageLambda() == Lyric) {
-                                                nowPageOnChanged(Album)
-                                            } else {
-                                                nowPageOnChanged(Lyric)
-                                            }
-                                        },
-                                        onPlaylist = {
-                                            if (nowPageLambda() == PlayingList) {
-                                                nowPageOnChanged(Album)
-                                            } else {
-                                                nowPageOnChanged(PlayingList)
-                                            }
-                                        },
-                                        nowPage = {
-                                            nowPageLambda()
-                                        },
-                                        onSlider = {
-                                            showControl.value = true
-                                            lastClickTime.longValue = TimeUtils.getNowMills()
-                                        },
-                                        modifier = Modifier
-                                            .padding(top = 52.dp),
-                                        onWhile = {
-                                            shuffleModeEnabled.value =
-                                                queueShuffleEnabled.value
-                                            repeatMode.intValue =
-                                                mediaControl?.repeatMode ?: REPEAT_MODE_OFF
-                                        })
+                                    playerControl(Modifier.padding(top = 52.dp))
                                 }
                             }
                         }
@@ -793,6 +795,276 @@ fun NowPlaying(
 
         }
     }
+
+/**
+ * True for landscape windows at least 840dp wide and tall enough for [LargeLandscapeNowPlaying]
+ * to fit its smallest cover above the controls: tablets and unfolded foldables. Phones turned
+ * sideways are far shorter and keep the phone layout.
+ */
+@Composable
+@ReadOnlyComposable
+private fun isLargeLandscape(): Boolean {
+    val configuration = LocalConfiguration.current
+    // With targetSdk 34, screenHeightDp excludes the status and navigation bars. From
+    // targetSdk 35 it includes them, so raising targetSdk needs this gate revisited.
+    val minHeight = LargeLandscapeTopPadding + LargeLandscapeControlsHeight +
+        AlbumExtraHeight + LargeLandscapeMinArtworkWidth
+    return configuration.screenWidthDp > configuration.screenHeightDp &&
+        configuration.screenWidthDp >= 840 &&
+        configuration.screenHeightDp >= minHeight.value
+}
+
+private val LargeLandscapeTopPadding = 22.dp
+
+// Height the large-landscape column needs below the cover for the title row and controls,
+// not counting the navigation bar.
+private val LargeLandscapeControlsHeight = 336.dp
+
+// PlayerControl's transport row is 266.5dp wide inside 25dp of padding on each side.
+private val LargeLandscapeMinColumnWidth = 320.dp
+private val LargeLandscapeMinArtworkWidth = 160.dp
+
+// Album() pads its cover 20dp above, 33dp + 7dp below and 22dp on each side, so a cover as
+// wide as the column needs a box this much taller than the column is wide.
+private val AlbumExtraHeight = 16.dp
+
+/**
+ * Now Playing for large landscape windows. The phone layout stacks full-width layers; on a
+ * 1280dp-wide window that grows the cover far past the screen and draws the title and
+ * controls on top of it, and the lyrics run under the controls.
+ *
+ * Here the cover, title and controls share one column sized to fit the height. On the cover
+ * page the column is centred. On the lyrics and queue pages it slides into the left half and
+ * the lyrics or queue fill the right side.
+ */
+@Composable
+private fun LargeLandscapeNowPlaying(
+    nowPage: () -> String,
+    artwork: @Composable ColumnScope.() -> Unit,
+    titleRow: @Composable () -> Unit,
+    controls: @Composable (Modifier) -> Unit,
+    lyrics: @Composable () -> Unit,
+    translationButton: @Composable () -> Unit,
+    queue: @Composable () -> Unit,
+) = BoxWithConstraints(
+    Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        // Displays whose shorter side is under 600dp put the navigation bar on the side in
+        // landscape.
+        .navigationBarsPadding(bottom = false)
+        .padding(top = LargeLandscapeTopPadding)
+) {
+    val navigationBarHeight = with(LocalDensity.current) {
+        LocalWindowInsets.current.navigationBars.bottom.toDp()
+    }
+    // Widest cover that leaves room for the title row and controls below it.
+    val artworkBudget =
+        maxHeight - navigationBarHeight - LargeLandscapeControlsHeight - AlbumExtraHeight
+    val columnWidth = min(maxWidth * 0.4f, artworkBudget)
+        .coerceAtLeast(LargeLandscapeMinColumnWidth)
+    // On shorter windows the cover shrinks inside the column so the controls keep their width.
+    val artworkWidth = min(columnWidth, artworkBudget)
+        .coerceAtLeast(LargeLandscapeMinArtworkWidth)
+    val centredStart = (maxWidth - columnWidth) / 2
+    val sideStart = ((maxWidth / 2 - columnWidth) / 2).coerceAtLeast(32.dp)
+    val paneStart = sideStart + columnWidth + 48.dp
+    val paneWidth = (maxWidth - paneStart - 32.dp).coerceAtLeast(0.dp)
+
+    val sidePaneOpen = nowPage() != Album
+    val sideProgress = animateFloatAsState(
+        targetValue = if (sidePaneOpen) 1f else 0f,
+        animationSpec = tween(durationMillis = 450, easing = EaseOutQuart),
+        label = "LargeLandscapeSideProgress"
+    )
+
+    Column(
+        Modifier
+            // Read in placement so the slide doesn't recompose the column every frame.
+            .offset {
+                IntOffset(lerp(centredStart, sideStart, sideProgress.value).roundToPx(), 0)
+            }
+            .width(columnWidth)
+            .fillMaxHeight()
+    ) {
+        Column(
+            Modifier
+                .align(Alignment.CenterHorizontally)
+                .width(artworkWidth)
+                .height(artworkWidth + AlbumExtraHeight)
+        ) {
+            artwork()
+        }
+        titleRow()
+        controls(
+            Modifier
+                .weight(1f)
+                .padding(top = 20.dp)
+        )
+    }
+
+    Box(
+        Modifier
+            .offset(x = paneStart)
+            .width(paneWidth)
+            .fillMaxHeight()
+            // The side insets are already applied around the whole layout.
+            .navigationBarsPadding(start = false, end = false)
+    ) {
+        // Unlike the phone layout, the lyrics leave composition when hidden: an invisible
+        // lyric view here would sit over the centred column and take its taps.
+        AnimatedVisibility(
+            visible = nowPage() == Lyric,
+            enter = fadeIn(tween(AnimDurationMillis)),
+            exit = fadeOut(tween(AnimDurationMillis))
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    lyrics()
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, end = 8.dp, bottom = 16.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    translationButton()
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = nowPage() == PlayingList,
+            enter = fadeIn(tween(AnimDurationMillis)),
+            exit = fadeOut(tween(AnimDurationMillis))
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                queue()
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingHandle() {
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 20.dp), contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .overlayEffect()
+                    .size(
+                        width = 32.dp,
+                        height = 4.5.dp
+                    )
+                    .background(Color(0x4DFFFFFF), RoundedCornerShape(2.25.dp))
+                    .clip(RoundedCornerShape(2.25.dp))
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingTitleRow(
+    music: () -> YosMediaItem?,
+    navController: NavController,
+    onMinimizeNowPlaying: suspend () -> Unit
+) {
+    AnimatedContent(
+        targetState = music(),
+        transitionSpec = {
+            fadeIn() togetherWith fadeOut()
+        }, modifier = Modifier.padding(horizontal = 32.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(end = 15.dp)
+            ) {
+                Text(
+                    text = it?.title
+                        ?: defaultTitle,/*
+                fontWeight = FontWeight.Bold,*/
+                    fontSize = 19.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = it?.artistsName
+                        ?: defaultArtistsName,
+                    fontSize = 18.5.sp,
+                    modifier = Modifier.overlayEffect(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Color.White.copy(alpha = 0.35f)
+                )
+            }
+
+            YosWrapper {
+                ActionButtonsRow(navController, onMinimizeNowPlaying) {
+                    it
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranslationButton(
+    translationLambda: () -> Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .overlayEffect()
+            .alpha(0.4f)
+            .clickable(
+                enabled = enabled,
+                onClick = onClick,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = translationLambda(),
+            transitionSpec = {
+                fadeIn() togetherWith fadeOut()
+            }) {
+            if (it) {
+                Icon(
+                    painterResource(id = R.drawable.ic_nowplaying_translateon),
+                    contentDescription = null,
+                    tint = Color.Unspecified,
+                    modifier = Modifier
+                        .size(30.dp)
+                )
+            } else {
+                Icon(
+                    painterResource(id = R.drawable.ic_nowplaying_translate),
+                    contentDescription = null,
+                    tint = Color.Unspecified,
+                    modifier = Modifier
+                        .size(30.dp)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.Album(
@@ -871,7 +1143,10 @@ private fun PlayingList(
     shuffleModeOnChanged: (Boolean) -> Unit,
     repeatModeLambda: () -> Int,
     repeatModeOnChanged: (Int) -> Unit,
-    thisMusicPlayingLambda: () -> YosMediaItem?
+    thisMusicPlayingLambda: () -> YosMediaItem?,
+    // Share of the remaining height the queue takes. The phone layout leaves the rest for the
+    // controls below it; the large-landscape side pane has nothing below it.
+    listHeightFraction: Float = 0.545f
 ) {
     val context = LocalContext.current
 
@@ -889,7 +1164,7 @@ private fun PlayingList(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.545f),
+                .fillMaxHeight(listHeightFraction),
         ) {
             val hide = remember("PlayingList_hide") {
                 derivedStateOf {
@@ -1625,7 +1900,14 @@ private fun Lyric(
     liveTimeActiveLambda: () -> Boolean,
     mainViewModel: MainViewModel,
     mediaViewModel: MediaViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    // Space above the lyrics. The phone layout adds the status bar height to it; the
+    // large-landscape pane already sits below the status bar.
+    topSpacing: Dp = 110.dp,
+    topSpacingIncludesStatusBar: Boolean = true,
+    // Fade the last lines out instead of cutting them off. Used where nothing sits on top of
+    // the bottom of the lyrics.
+    fadeBottomEdge: Boolean = false
 ) = YosWrapper {
 
     val context = LocalContext.current
@@ -1635,7 +1917,13 @@ private fun Lyric(
             .fillMaxSize()
     ) {
         YosWrapper {
-            Spacer(modifier = Modifier.statusBarsHeight(110.dp))
+            Spacer(
+                modifier = if (topSpacingIncludesStatusBar) {
+                    Modifier.statusBarsHeight(topSpacing)
+                } else {
+                    Modifier.height(topSpacing)
+                }
+            )
 
             YosLyricView(
                 //mediaViewModel = mediaViewModel,
@@ -1669,7 +1957,26 @@ private fun Lyric(
                     }
                     val rect = Rect(0f, 0f, size.width, size.height)
 
-                    val colors = if (weightLambda()) {
+                    val colors = if (fadeBottomEdge) {
+                        listOf(
+                            Color.Transparent,
+                            Color(0x59000000),
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color.Black,
+                            Color(0x59000000),
+                            Color.Transparent
+                        )
+                    } else if (weightLambda()) {
                         listOf(
                             Color.Transparent,
                             Color(0x59000000),
