@@ -17,10 +17,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,19 +51,28 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.R
+import yos.music.player.code.ListenHistoryManager
+import yos.music.player.code.ListenStatsManager
 import yos.music.player.code.MediaController
 import yos.music.player.code.utils.others.BitmapResolver
+import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
+import yos.music.player.data.libraries.YourMix
+import yos.music.player.data.libraries.artistsList
 import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultAlbum
+import yos.music.player.data.libraries.defaultArtists
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.models.ImageViewModel
+import yos.music.player.data.models.YourMixState
 import yos.music.player.ui.UI
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.toUI
@@ -70,6 +80,8 @@ import yos.music.player.ui.widgets.basic.ProfileButton
 import yos.music.player.ui.widgets.effects.imageResolve
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.YosWrapper
+import java.util.TimeZone
+import kotlin.random.Random
 
 @Composable
 fun Home(
@@ -81,81 +93,165 @@ fun Home(
             ProfileButton { navController.toUI(UI.Settings.Main) }
         },
         content = {
-            item("RecommendCard") {
-                RecommendCard(imageViewModel)
+            item("YourMixCard") {
+                YourMixCard(imageViewModel)
             }
             item("RecentlyPlayedCard") {
                 RecentlyPlayedCard()
             }
         })
 
+/** Artwork width of a Home card; the artwork is square. */
+private val HomeCardWidth = 268.dp
+
+/** Recently Played sits below Your Mix and uses smaller cards. */
+private val RecentlyPlayedCardWidth = 220.dp
+
+/** Title and subtitle band under the artwork. */
+private val HomeCardCaptionHeight = 86.dp
+
+/** Gap between cards in a pager. */
+private val HomeCardSpacing = 10.dp
+
+/** How long the mix waits for saved listening history before building without it. */
+private const val HISTORY_LOAD_WAIT_MS = 3_000L
+
 @Composable
-fun RecommendCard(imageViewModel: ImageViewModel) {
+fun YourMixCard(imageViewModel: ImageViewModel) {
     val musicList = runCatching { MusicLibrary.songs }.getOrDefault(emptyList())
+    if (musicList.isEmpty()) {return}
 
-    val showRecommend = remember(musicList/*,"MainActivity_showRecommend"*/) {
-        derivedStateOf { musicList.isNotEmpty() }
+    // Cached on the view model, so the mix stays put while the app is open.
+    val mixState = imageViewModel.yourMixState.value
+    val visibleMix = remember(mixState.songs, musicList) {
+        MusicLibrary.songsForUris(mixState.songs.mapNotNull { it.uri })
     }
 
-    if (showRecommend.value) {
-        val randomMusicList = remember("RecommendCard_randomMusicList") {
-            imageViewModel.recommendMusicList
-        }
+    val historyLoaded = ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value
+    val historyEnabled = SettingsLibrary.ListenHistory
+    val statsResetVersion = ListenStatsManager.statsResetVersion.intValue
+    val recentEmpty = ListenHistoryManager.recentlyPlayedSongs.value.isEmpty()
 
-        YosWrapper {
-            LaunchedEffect(showRecommend.value) {
-                if (randomMusicList.value.isNotEmpty()) return@LaunchedEffect
-                randomMusicList.value = musicList.pickRandomSongs(5)
+    val hasCachedMix = visibleMix.isNotEmpty()
+    val historyInvalidated = hasCachedMix && (
+        mixState.builtWithHistoryEnabled != historyEnabled ||
+            (historyEnabled && mixState.builtStatsResetVersion != statsResetVersion) ||
+            (mixState.builtUsingRecent && recentEmpty)
+        )
+    val lateHistoryLoad = hasCachedMix && !mixState.builtWithLoadedHistory && historyLoaded && !mixState.playedFromMix
+    val needsBuild = !hasCachedMix || historyInvalidated || lateHistoryLoad
+
+    YosWrapper {
+        LaunchedEffect(needsBuild, historyEnabled, historyInvalidated, statsResetVersion) {
+            if (!needsBuild) return@LaunchedEffect
+            val isLateLoadOnly = hasCachedMix && !historyInvalidated
+            // Building before saved history loads would hand a returning user the new-user mix.
+            if (SettingsLibrary.ListenHistory &&
+                (!ListenStatsManager.isLoaded.value || !ListenHistoryManager.isLoaded.value)
+            ) {
+                withTimeoutOrNull(HISTORY_LOAD_WAIT_MS) {
+                    snapshotFlow {
+                        !SettingsLibrary.ListenHistory ||
+                            (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
+                    }.first { it }
+                }
             }
-        }
+            val currentLibrary = runCatching { MusicLibrary.songs }.getOrDefault(emptyList())
+            if (currentLibrary.isEmpty()) return@LaunchedEffect
 
-        val pagerState = rememberPagerState(pageCount = { randomMusicList.value.size })
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp)
-        ) {
-            Text(
-                text = stringResource(id = R.string.home_recommend_title),
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                lineHeight = 20.sp,
-                modifier = Modifier.padding(horizontal = 20.dp)
+            val enabledNow = SettingsLibrary.ListenHistory
+            val loadedAfterWait = !enabledNow ||
+                (ListenStatsManager.isLoaded.value && ListenHistoryManager.isLoaded.value)
+            val resetVersionNow = ListenStatsManager.statsResetVersion.intValue
+            val playEvents = if (enabledNow) ListenStatsManager.statsEvents.value else emptyList()
+            val recentlyPlayed = if (enabledNow) ListenHistoryManager.recentlyPlayedSongs.value else emptyList()
+            val onScreenRecent = if (enabledNow) {
+                buildRecentlyPlayedDisplayItems(recentlyPlayed).flatMap { item ->
+                    when (item) {
+                        is RecentlyPlayedDisplayItem.Song -> listOf(item.song)
+                        is RecentlyPlayedDisplayItem.AlbumGroup -> item.songs
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            val favourites = FavPlayListLibrary.favPlayList.toList()
+            val followedArtists = SettingsLibrary.FollowedArtists.toList()
+            val nowMs = System.currentTimeMillis()
+            // One seed per local day: reopening the app doesn't reshuffle today's mix.
+            // java.time needs API 26 and minSdk is 23.
+            val localDay = (nowMs + TimeZone.getDefault().getOffset(nowMs)) / 86_400_000L
+            val built = withContext(Dispatchers.Default) {
+                YourMix.build(
+                    library = currentLibrary,
+                    playEvents = playEvents,
+                    recentlyPlayed = recentlyPlayed,
+                    favourites = favourites,
+                    followedArtists = followedArtists,
+                    nowMs = nowMs,
+                    random = Random(localDay),
+                    keyOf = { it.uri?.toString() },
+                    artistsOf = { it.artistsList ?: defaultArtists },
+                    onScreenRecent = onScreenRecent,
+                )
+            }
+            val latest = imageViewModel.yourMixState.value
+            if (isLateLoadOnly && latest.playedFromMix && latest.songs.isNotEmpty()) {
+                return@LaunchedEffect
+            }
+            imageViewModel.yourMixState.value = YourMixState(
+                songs = built,
+                builtWithLoadedHistory = loadedAfterWait,
+                builtWithHistoryEnabled = enabledNow,
+                builtStatsResetVersion = resetVersionNow,
+                builtUsingRecent = enabledNow && recentlyPlayed.isNotEmpty(),
+                playedFromMix = false,
             )
-
-            val scope = rememberCoroutineScope()
-
-
-            HorizontalPager(
-                state = pagerState,
-                pageSize = PageSize.Fixed(278.dp),
-                contentPadding = PaddingValues(start = 20.dp, end = 136.dp),
-                key = { pageIndex -> "$pageIndex:${randomMusicList.value[pageIndex].uri}" },
-                beyondViewportPageCount = 1
-            ) { page ->
-                val music = randomMusicList.value[page]
-                RecommendCardItem(music = music,
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            MediaController.prepare(
-                                music,
-                                randomMusicList.value
-                            )
-                        }
-                    })
-            }
         }
     }
-}
 
-private fun List<YosMediaItem>.pickRandomSongs(count: Int): List<YosMediaItem>
-{
-    if (size <= count) {return shuffled()}
+    if (visibleMix.isEmpty()) {return}
 
-    val selectedIndexes = LinkedHashSet<Int>()
-    while (selectedIndexes.size < count) {selectedIndexes.add(indices.random())}
-    return selectedIndexes.map { this[it] }
+    val pagerState = rememberPagerState(pageCount = { visibleMix.size })
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+    ) {
+        Text(
+            text = stringResource(id = R.string.home_your_mix_title),
+            fontWeight = FontWeight.Bold,
+            fontSize = 20.sp,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+
+        val scope = rememberCoroutineScope()
+
+        HorizontalPager(
+            state = pagerState,
+            pageSize = PageSize.Fixed(HomeCardWidth + HomeCardSpacing),
+            contentPadding = PaddingValues(start = 20.dp, end = 136.dp),
+            key = { pageIndex -> "$pageIndex:${visibleMix[pageIndex].uri}" },
+            beyondViewportPageCount = 1
+        ) { page ->
+            val music = visibleMix[page]
+            RecommendCardItem(music = music,
+                onClick = {
+                    val current = imageViewModel.yourMixState.value
+                    if (!current.playedFromMix) {
+                        imageViewModel.yourMixState.value = current.copy(playedFromMix = true)
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        MediaController.prepare(
+                            music,
+                            visibleMix
+                        )
+                    }
+                })
+        }
+    }
 }
 
 sealed class RecentlyPlayedDisplayItem
@@ -213,7 +309,7 @@ fun buildRecentlyPlayedDisplayItems(
 @Composable
 fun RecentlyPlayedCard()
 {
-    val recentlyPlayedHistory = yos.music.player.code.ListenHistoryManager.recentlyPlayedSongs.value
+    val recentlyPlayedHistory = ListenHistoryManager.recentlyPlayedSongs.value
     val listenHistoryEnabled = SettingsLibrary.ListenHistory
 
     if (!listenHistoryEnabled || recentlyPlayedHistory.isEmpty()) {return}
@@ -242,7 +338,7 @@ fun RecentlyPlayedCard()
 
         HorizontalPager(
             state = pagerState,
-            pageSize = PageSize.Fixed(278.dp),
+            pageSize = PageSize.Fixed(RecentlyPlayedCardWidth + HomeCardSpacing),
             contentPadding = PaddingValues(start = 20.dp, end = 136.dp),
             key = { pageIndex ->
                 when (val displayItem = displayItems[pageIndex])
@@ -260,6 +356,7 @@ fun RecentlyPlayedCard()
                     val songsOnlyFromDisplayItems = displayItems.filterIsInstance<RecentlyPlayedDisplayItem.Song>().map { it.song }
                     RecommendCardItem(
                         music = displayItem.song,
+                        cardWidth = RecentlyPlayedCardWidth,
                         onClick = {
                             scope.launch(Dispatchers.IO) {
                                 MediaController.prepare(
@@ -274,6 +371,7 @@ fun RecentlyPlayedCard()
                 {
                     RecentlyPlayedAlbumCardItem(
                         albumGroup = displayItem,
+                        cardWidth = RecentlyPlayedCardWidth,
                         onClick = {
                             scope.launch(Dispatchers.IO) {
                                 val fullAlbumSongs = runCatching { MusicLibrary.Album[displayItem.albumName] }.getOrDefault(emptyList())
@@ -297,8 +395,9 @@ fun RecentlyPlayedCard()
 @Composable
 fun RecentlyPlayedAlbumCardItem(
     albumGroup: RecentlyPlayedDisplayItem.AlbumGroup,
+    cardWidth: Dp = HomeCardWidth,
     onClick: () -> Unit
-) = Column(Modifier.width(268.dp)) {
+) = Column(Modifier.width(cardWidth)) {
 
     val drawable = remember(albumGroup.artworkUri) {
         mutableStateOf<Drawable?>(null)
@@ -335,7 +434,7 @@ fun RecentlyPlayedAlbumCardItem(
             Modifier
                 .fillMaxWidth()
                 .padding(top = 14.dp)
-                .height(354.dp)
+                .height(cardWidth + HomeCardCaptionHeight)
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
                     clip = true
@@ -372,7 +471,7 @@ fun RecentlyPlayedAlbumCardItem(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(268.dp)
+                    .height(cardWidth)
             )
 
             Surface(
@@ -424,8 +523,8 @@ fun RecentlyPlayedAlbumCardItem(
 }
 
 @Composable
-fun RecommendCardItem(music: YosMediaItem, onClick: () -> Unit) =
-    Column(Modifier.width(268.dp)) {
+fun RecommendCardItem(music: YosMediaItem, cardWidth: Dp = HomeCardWidth, onClick: () -> Unit) =
+    Column(Modifier.width(cardWidth)) {
 
         val drawable = remember(music.thumb) {
             mutableStateOf<Drawable?>(null)
@@ -463,7 +562,7 @@ fun RecommendCardItem(music: YosMediaItem, onClick: () -> Unit) =
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 14.dp)
-                    .height(354.dp)
+                    .height(cardWidth + HomeCardCaptionHeight)
                     .graphicsLayer {
                         compositingStrategy = CompositingStrategy.Offscreen
                         clip = true
@@ -500,7 +599,7 @@ fun RecommendCardItem(music: YosMediaItem, onClick: () -> Unit) =
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(268.dp)
+                        .height(cardWidth)
                 )
 
                 Surface(
