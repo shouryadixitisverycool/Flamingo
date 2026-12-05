@@ -331,4 +331,20 @@ class YosTtmlFactoryTest {
 
         assertEquals("oh ah", YosLyricText.lineText(background))
     }
+
+    @Test
+    fun formatTtmlEntries_keepsOuterTimingOfSpansAroundUntimedSpans() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1.000" end="4.000"><span begin="1.000" end="3.000"><span>word</span></span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+
+        val main = YosTtmlFactory().formatTtmlEntries(ttml)!!.entries[0]
+
+        assertEquals(listOf("", "word", ""), main.map { it.second })
+        assertEquals(3000f, main[1].first, 0.1f)
+    }
 }

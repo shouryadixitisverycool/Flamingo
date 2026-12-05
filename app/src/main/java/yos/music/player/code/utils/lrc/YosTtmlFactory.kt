@@ -245,7 +245,7 @@ class YosTtmlFactory {
                                 }
                             }
 
-                            childElement.hasChildSpans() -> {
+                            childElement.hasTimedOrBackgroundChildSpans() -> {
                                 // Nested spans (a background container, or syllables grouped in
                                 // a word span): keep the inner timing.
                                 visit(childElement)
@@ -375,11 +375,23 @@ class YosTtmlFactory {
         return readAttribute("role").equals("x-bg", ignoreCase = true)
     }
 
-    private fun Element.hasChildSpans(): Boolean {
+    /**
+     * True when a span below this one has its own timing or is a background span, so the inner
+     * spans have to be read one by one. A timed span around untimed ones is a single word with
+     * the outer timing, as the parser always treated it.
+     */
+    private fun Element.hasTimedOrBackgroundChildSpans(): Boolean {
         val childNodes = childNodes
         for (childIndex in 0 until childNodes.length) {
             val childNode = childNodes.item(childIndex)
-            if (childNode.nodeType == Node.ELEMENT_NODE && (childNode as Element).localTagName() == "span") {
+            if (childNode.nodeType != Node.ELEMENT_NODE) continue
+            val childElement = childNode as Element
+            if (childElement.localTagName() != "span") continue
+            if (childElement.isBackgroundSpan() ||
+                childElement.readAttribute("begin") != null ||
+                childElement.readAttribute("end") != null ||
+                childElement.hasTimedOrBackgroundChildSpans()
+            ) {
                 return true
             }
         }
