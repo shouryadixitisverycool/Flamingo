@@ -8,8 +8,7 @@
     <string name="page_library_songs">曲</string>
     <string name="page_settings_title">設定</string>
     <string name="page_library_title">ライブラリ</string>
-    <string name="home_recommend_title">これらを試してみてください</string>
-    <string name="home_recommend_subtitle">あなたのライブラリから</string>
+    <string name="home_your_mix_title">マイミックス</string>
     <string name="home_recently_played_title">最近再生した曲</string>
     <string name="playlist_unavailable_title">プレイリストを表示できません</string>
     <string name="tip_scanning">ライブラリから曲を取得中…</string>
@@ -53,7 +52,12 @@
     <string name="settings_others">その他</string>
     <string name="settings_others_about">Flamingo について</string>
     <string name="settings_others_about_desc">Flamingo について。</string>
-    <string name="settings_audio_fade_in_out_desc">再生 / 一時停止時に音量をフェードイン / フェードアウトします。</string>
+    <string name="settings_audio_fade_in_out_desc">再生・一時停止・スキップ・シーク時に音量をフェードイン / フェードアウトします。</string>
+    <string name="settings_audio_crossfade">クロスフェード</string>
+    <string name="settings_audio_crossfade_off">オフ</string>
+    <string name="settings_audio_crossfade_seconds">%d 秒</string>
+    <string name="settings_audio_crossfade_album_gapless">アルバムはギャップレス再生</string>
+    <string name="settings_audio_crossfade_desc">曲の終わりと次の曲の始まりを重ねて再生します。「アルバムはギャップレス再生」がオンのときは、同じアルバムの次のトラックをクロスフェードせずに続けて再生します。</string>
     <string name="tip_no_lyrics">歌詞が準備できていません</string>
     <string name="settings_others_statusbarlyric_basic_switch">全体のスイッチ</string>
     <string name="settings_others_statusbarlyric_basic">基本</string>
@@ -280,4 +284,13 @@
     <string name="settings_stats_export_done_toast">統計をエクスポートしました</string>
     <string name="settings_stats_export_failed_toast">エクスポートに失敗しました</string>
     <string name="settings_stats_cancel">キャンセル</string>
+
+    <!-- Library: pinned and recently added albums -->
+    <string name="album_action_pin">アルバムをピン留め</string>
+    <string name="album_action_unpin">アルバムのピン留めを解除</string>
+    <string name="album_pin_toast">「%1$s」をピン留めしました</string>
+    <string name="album_unpin_toast">「%1$s」のピン留めを解除しました</string>
+    <string name="page_library_pinned_albums">ピン留め</string>
+    <string name="page_library_recently_added">最近追加した項目</string>
+    <string name="now_playing_audio_output">オーディオ出力</string>
 </resources>

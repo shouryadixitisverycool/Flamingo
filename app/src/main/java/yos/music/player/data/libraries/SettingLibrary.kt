@@ -367,4 +367,28 @@ object SettingsLibrary {
         key = "settings_sleep_timer_fade_duration_ms",
         initialValue = 5000L,
     )
+
+    /**
+     * Crossfade length between consecutive tracks, in milliseconds. 0 turns
+     * crossfade off. The settings page offers the values in
+     * [yos.music.player.code.utils.player.CrossfadePolicy.DURATION_OPTIONS_MS].
+     */
+    @Stable
+    var CrossfadeDurationMs by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_audio_crossfade_duration_ms",
+        initialValue = 0L,
+    )
+
+    /**
+     * When on, the next track of the same album, in album order, follows the
+     * current one without a crossfade, so albums mastered for gapless playback
+     * stay gapless.
+     */
+    @Stable
+    var CrossfadeKeepAlbumsGapless by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_audio_crossfade_album_gapless",
+        initialValue = true,
+    )
 }

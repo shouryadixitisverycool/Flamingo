@@ -26,6 +26,9 @@ object ListenHistoryManager
     @Volatile
     private var historyLoaded = false
 
+    /** Observable twin of historyLoaded, for UI that should wait for the first load. */
+    val isLoaded = mutableStateOf(false)
+
     suspend fun loadHistory()
     {
         if (historyLoaded) {return}
@@ -39,6 +42,7 @@ object ListenHistoryManager
         }
         if (loadedHistory != null) {recentlyPlayedSongs.value = loadedHistory}
         historyLoaded = true
+        isLoaded.value = true
     }
 
     fun recordPlay(song: YosMediaItem)

@@ -8,8 +8,7 @@
     <string name="page_library_songs">歌曲</string>
     <string name="page_settings_title">設定</string>
     <string name="page_library_title">資料庫</string>
-    <string name="home_recommend_title">試試這些</string>
-    <string name="home_recommend_subtitle">來自你的資料庫</string>
+    <string name="home_your_mix_title">你的混合歌單</string>
     <string name="home_recently_played_title">最近播放</string>
     <string name="playlist_unavailable_title">未能顯示播放清單</string>
     <string name="tip_scanning">正在從資料庫拉取歌曲…</string>
@@ -52,7 +51,12 @@
     <string name="settings_others">其它</string>
     <string name="settings_others_about">關於</string>
     <string name="settings_others_about_desc">關於 Flamingo。</string>
-    <string name="settings_audio_fade_in_out_desc">播放 / 暫停時音量淡入 / 淡出。</string>
+    <string name="settings_audio_fade_in_out_desc">播放、暫停、切歌或拖曳進度時音量淡入 / 淡出。</string>
+    <string name="settings_audio_crossfade">交叉淡入淡出</string>
+    <string name="settings_audio_crossfade_off">關閉</string>
+    <string name="settings_audio_crossfade_seconds">%d 秒</string>
+    <string name="settings_audio_crossfade_album_gapless">專輯保持無縫播放</string>
+    <string name="settings_audio_crossfade_desc">讓歌曲結尾與下一首的開頭重疊播放。開啟「專輯保持無縫播放」後，同一專輯的下一首會直接銜接，不做交叉淡入淡出。</string>
     <string name="tip_no_lyrics">歌詞未就緒</string>
     <string name="settings_others_statusbarlyric_basic_switch">總開關</string>
     <string name="settings_others_statusbarlyric_basic">基礎</string>
@@ -279,4 +283,13 @@
     <string name="settings_stats_export_done_toast">統計資料已匯出</string>
     <string name="settings_stats_export_failed_toast">匯出失敗</string>
     <string name="settings_stats_cancel">取消</string>
+
+    <!-- Library: pinned and recently added albums -->
+    <string name="album_action_pin">釘選專輯</string>
+    <string name="album_action_unpin">取消釘選專輯</string>
+    <string name="album_pin_toast">已釘選「%1$s」</string>
+    <string name="album_unpin_toast">已取消釘選「%1$s」</string>
+    <string name="page_library_pinned_albums">已釘選</string>
+    <string name="page_library_recently_added">最近加入</string>
+    <string name="now_playing_audio_output">音訊輸出</string>
 </resources>

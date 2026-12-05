@@ -5,6 +5,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import yos.music.player.data.libraries.YosMediaItem
 
+data class YourMixState(
+    val songs: List<YosMediaItem> = emptyList(),
+    val builtWithLoadedHistory: Boolean = false,
+    val builtWithHistoryEnabled: Boolean = false,
+    val builtStatsResetVersion: Int = 0,
+    val builtUsingRecent: Boolean = false,
+    val playedFromMix: Boolean = false,
+)
+
 class ImageViewModel : ViewModel() {
-    val recommendMusicList: MutableState<List<YosMediaItem>> = mutableStateOf(emptyList())
+    val yourMixState: MutableState<YourMixState> = mutableStateOf(YourMixState())
 }
