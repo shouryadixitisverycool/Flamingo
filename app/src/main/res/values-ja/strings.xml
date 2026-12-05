@@ -46,7 +46,12 @@
     <string name="settings_others">その他</string>
     <string name="settings_others_about">Flamingo について</string>
     <string name="settings_others_about_desc">Flamingo について。</string>
-    <string name="settings_audio_fade_in_out_desc">再生 / 一時停止時に音量をフェードイン / フェードアウトします。</string>
+    <string name="settings_audio_fade_in_out_desc">再生・一時停止・スキップ・シーク時に音量をフェードイン / フェードアウトします。</string>
+    <string name="settings_audio_crossfade">クロスフェード</string>
+    <string name="settings_audio_crossfade_off">オフ</string>
+    <string name="settings_audio_crossfade_seconds">%d 秒</string>
+    <string name="settings_audio_crossfade_album_gapless">アルバムはギャップレス再生</string>
+    <string name="settings_audio_crossfade_desc">曲の終わりと次の曲の始まりを重ねて再生します。「アルバムはギャップレス再生」がオンのときは、同じアルバムの次のトラックをクロスフェードせずに続けて再生します。</string>
     <string name="tip_no_lyrics">歌詞が準備できていません</string>
     <string name="settings_others_statusbarlyric_basic_switch">全体のスイッチ</string>
     <string name="settings_others_statusbarlyric_basic">基本</string>

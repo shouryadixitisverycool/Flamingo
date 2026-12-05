@@ -45,7 +45,12 @@
     <string name="settings_others">其它</string>
     <string name="settings_others_about">關於</string>
     <string name="settings_others_about_desc">關於 Flamingo。</string>
-    <string name="settings_audio_fade_in_out_desc">播放 / 暫停時音量淡入 / 淡出。</string>
+    <string name="settings_audio_fade_in_out_desc">播放、暫停、切歌或拖曳進度時音量淡入 / 淡出。</string>
+    <string name="settings_audio_crossfade">交叉淡入淡出</string>
+    <string name="settings_audio_crossfade_off">關閉</string>
+    <string name="settings_audio_crossfade_seconds">%d 秒</string>
+    <string name="settings_audio_crossfade_album_gapless">專輯保持無縫播放</string>
+    <string name="settings_audio_crossfade_desc">讓歌曲結尾與下一首的開頭重疊播放。開啟「專輯保持無縫播放」後，同一專輯的下一首會直接銜接，不做交叉淡入淡出。</string>
     <string name="tip_no_lyrics">歌詞未就緒</string>
     <string name="settings_others_statusbarlyric_basic_switch">總開關</string>
     <string name="settings_others_statusbarlyric_basic">基礎</string>
