@@ -178,10 +178,11 @@ fun AnimatedAlbumCoversSetting(navController: NavController) =
                                     if (limitMb == SettingsLibrary.AnimatedAlbumCoverCacheLimitMb) {return@SliderItem}
 
                                     SettingsLibrary.AnimatedAlbumCoverCacheLimitMb = limitMb
+                                    val appContext = context.applicationContext
                                     scope.launch {
-                                        AnimatedArtworkLibrary.trimCacheToLimit(context, limitMb)
+                                        AnimatedArtworkLibrary.trimCacheToLimit(appContext, limitMb)
                                         animatedAlbumCoverCacheSizeBytes.longValue =
-                                            AnimatedArtworkLibrary.cachedArtworkFilesSizeBytes(context)
+                                            AnimatedArtworkLibrary.cachedArtworkFilesSizeBytes(appContext)
                                     }
                                 }
                             )

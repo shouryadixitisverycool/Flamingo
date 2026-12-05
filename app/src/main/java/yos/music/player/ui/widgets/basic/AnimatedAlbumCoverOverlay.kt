@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +54,19 @@ fun rememberAnimatedAlbumCoverState(
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
     val animatedAlbumCoverQuality = SettingsLibrary.AnimatedAlbumCoverQuality
-    val animatedAlbumCoverCacheLimitMb = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb
+    val streamOnly = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb <= 0
+    var streamRetryCount by remember(
+        music?.uri,
+        music?.album,
+        active,
+        animatedAlbumCovers,
+        animatedAlbumCoversUseApi,
+        animatedAlbumCoverBlacklist,
+        animatedAlbumCoverQuality,
+        streamOnly
+    ) {
+        mutableIntStateOf(0)
+    }
     var animatedArtworkSource by remember(
         music?.uri,
         music?.album,
@@ -62,7 +75,7 @@ fun rememberAnimatedAlbumCoverState(
         animatedAlbumCoversUseApi,
         animatedAlbumCoverBlacklist,
         animatedAlbumCoverQuality,
-        animatedAlbumCoverCacheLimitMb
+        streamOnly
     ) {
         mutableStateOf<AnimatedArtworkSource?>(null)
     }
@@ -75,7 +88,8 @@ fun rememberAnimatedAlbumCoverState(
         animatedAlbumCoversUseApi,
         animatedAlbumCoverBlacklist,
         animatedAlbumCoverQuality,
-        animatedAlbumCoverCacheLimitMb
+        streamOnly,
+        streamRetryCount
     ) {
         animatedArtworkSource = if (!active || music == null)
         {
@@ -90,7 +104,7 @@ fun rememberAnimatedAlbumCoverState(
     val artworkSource = animatedArtworkSource
     if (artworkSource == null) {return AnimatedAlbumCoverState(null, isPlaying, false)}
 
-    val mediaItem = remember(artworkSource) {
+    val mediaItem = remember(artworkSource, streamRetryCount) {
         when (artworkSource)
         {
             is AnimatedArtworkSource.LocalFile -> MediaItem.fromUri(Uri.fromFile(artworkSource.file))
@@ -105,8 +119,8 @@ fun rememberAnimatedAlbumCoverState(
         }
     }
     val latestIsPlaying = rememberUpdatedState(isPlaying)
-    var videoPrepared by remember(artworkSource) { mutableStateOf(false) }
-    val player = remember(artworkSource) {
+    var videoPrepared by remember(artworkSource, streamRetryCount) { mutableStateOf(false) }
+    val player = remember(artworkSource, streamRetryCount) {
         ExoPlayer.Builder(context.applicationContext).build().apply {
             volume = 0f
             trackSelectionParameters = trackSelectionParameters
@@ -133,11 +147,20 @@ fun rememberAnimatedAlbumCoverState(
                 videoPrepared = false
                 if (artworkSource is AnimatedArtworkSource.Stream)
                 {
-                    scope.launch {
-                        AnimatedArtworkLibrary.invalidateCachedStreamUrl(
-                            context.applicationContext,
-                            artworkSource.cacheKey
-                        )
+                    val invalidateJob = AnimatedArtworkLibrary.invalidateCachedStreamUrlAsync(
+                        context.applicationContext,
+                        artworkSource.cacheKey
+                    )
+                    if (streamRetryCount < 1)
+                    {
+                        scope.launch {
+                            invalidateJob.join()
+                            if (streamRetryCount < 1)
+                            {
+                                animatedArtworkSource = null
+                                streamRetryCount++
+                            }
+                        }
                     }
                 }
             }

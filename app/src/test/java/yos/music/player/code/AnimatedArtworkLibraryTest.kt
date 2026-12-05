@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -143,6 +144,76 @@ class AnimatedArtworkLibraryTest
         )
 
         assertEquals("https://example.com/artwork/avc-720.m3u8", streamUrl)
+    }
+
+    @Test
+    fun pickBestStreamUrl_returnsNullWhenOnlyHdrVariantsExist()
+    {
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:CODECS="dvh1.05.03",RESOLUTION=720x720,BANDWIDTH=1200000
+            dv-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="hvc1.2.4.L120.90",VIDEO-RANGE=PQ,RESOLUTION=1080x1080,BANDWIDTH=4000000
+            pq-1080.m3u8
+        """.trimIndent()
+
+        val streamUrl = AnimatedArtworkLibrary.pickBestStreamUrl(
+            masterPlaylist,
+            "https://example.com/artwork/master.m3u8",
+            quality = AnimatedArtworkQuality.MEDIUM,
+            preferHevc = true
+        )
+
+        assertNull(streamUrl)
+    }
+
+    @Test
+    fun pickBestStreamUrl_excludesHevcBeforeResolutionWhenHevcUnsupported()
+    {
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:CODECS="hvc1.1.6.L90.90",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1500000
+            hvc-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="avc1.64001f",VIDEO-RANGE=SDR,RESOLUTION=540x540,BANDWIDTH=1800000
+            avc-540.m3u8
+        """.trimIndent()
+
+        val streamUrl = AnimatedArtworkLibrary.pickBestStreamUrl(
+            masterPlaylist,
+            "https://example.com/artwork/master.m3u8",
+            quality = AnimatedArtworkQuality.MEDIUM,
+            preferHevc = false
+        )
+
+        assertEquals("https://example.com/artwork/avc-540.m3u8", streamUrl)
+    }
+
+    @Test
+    fun evictCacheToLimit_keepsNewestFilesWhenMultipleFit()
+    {
+        val cacheDir = tempFolder.newFolder("animated_artwork_lru")
+        val oldest = File(cacheDir, "c_oldest.mp4").apply {
+            writeBytes(ByteArray(100))
+            setLastModified(1_000L)
+        }
+        val middle = File(cacheDir, "b_middle.mp4").apply {
+            writeBytes(ByteArray(100))
+            setLastModified(2_000L)
+        }
+        val newest = File(cacheDir, "a_newest.mp4").apply {
+            writeBytes(ByteArray(100))
+            setLastModified(3_000L)
+        }
+
+        val deleted = AnimatedArtworkLibrary.evictCacheToLimit(
+            cacheDirectory = cacheDir,
+            maxBytes = 200L
+        )
+
+        assertEquals(1, deleted)
+        assertFalse(oldest.exists())
+        assertTrue(middle.exists())
+        assertTrue(newest.exists())
     }
 
     @Test
