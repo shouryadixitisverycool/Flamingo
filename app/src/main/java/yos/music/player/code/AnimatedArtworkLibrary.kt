@@ -61,7 +61,7 @@ object AnimatedArtworkLibrary
 
     /**
      * Animated artwork for one album. [square] goes in the cover card and comes from a local
-     * file or the API. [tall] is a portrait video shown full screen on phones and only ever
+     * file or the API. [tall] is a 9:16 video shown full screen in portrait and only ever
      * comes from a local `<album>.tall.mp4` file.
      */
     data class AnimatedArtwork(val square: File?, val tall: File?)

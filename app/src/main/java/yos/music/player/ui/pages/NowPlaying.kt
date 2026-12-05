@@ -858,7 +858,7 @@ private fun ColumnScope.Album(
         visibilityThreshold = 0.001f
     )
 
-    // On phones the animated cover plays in the full-width backdrop, so the card steps aside.
+    // In portrait the animated cover plays in the full-width backdrop, so the card steps aside.
     // It fades out once a frame is on screen, but comes back at once when the video goes away
     // (track change, Lyrics, error), so the cover area never sits empty mid-fade.
     val coverCardHidden = fullBleedAnimatedCover && animatedAlbumCoverState.isShowing

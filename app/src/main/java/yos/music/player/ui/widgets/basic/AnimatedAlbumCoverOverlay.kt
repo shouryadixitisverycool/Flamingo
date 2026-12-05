@@ -206,7 +206,7 @@ fun BoxScope.AnimatedAlbumCoverOverlay(state: AnimatedAlbumCoverState)
 }
 
 /**
- * Full-width animated cover pinned to the top of Now Playing on phones, with the bottom edge
+ * Full-width animated cover pinned to the top of Now Playing in portrait, with the bottom edge
  * faded into the background the way Apple Music shows motion art.
  *
  * A square video reaches down to the bottom of the cover card. A `.tall` video fills the
