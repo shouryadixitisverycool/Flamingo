@@ -26,9 +26,7 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">アニメーションアルバムカバー</string>
-    <string name="settings_library_animated_album_covers_desc">曲のフォルダ内の anim フォルダにあるローカル MP4 を再生します。ローカルファイルは常に優先され、削除されることはありません。</string>
     <string name="settings_library_animated_album_covers_use_api">API を使用（インターネットが必要）</string>
-    <string name="settings_library_animated_album_covers_api_desc">API は選択した画質でカバーをダウンロードします。高画質ほど鮮明になりますが、通信量とストレージを多く使います。ダウンロードしたカバーは上限までアプリのキャッシュに保存され、古いものから削除されます。「ストリームのみ」（0 MB）では保存せずにインターネット経由で再生します。</string>
     <string name="settings_library_animated_album_cover_quality">カバーの画質</string>
     <string name="settings_library_animated_album_cover_quality_low">低（%dp）</string>
     <string name="settings_library_animated_album_cover_quality_medium">中（%dp）</string>

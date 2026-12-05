@@ -27,9 +27,7 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">Animated Album Covers</string>
-    <string name="settings_library_animated_album_covers_desc">Plays local MP4s from an anim folder in the song’s directory. Local files are always used first and never deleted.</string>
     <string name="settings_library_animated_album_covers_use_api">Use API (requires internet)</string>
-    <string name="settings_library_animated_album_covers_api_desc">The API downloads covers at the chosen quality. Higher quality looks sharper but uses more data and storage. Downloaded covers stay in the app cache up to the limit, and the oldest are removed first. Stream only (0 MB) plays covers over the internet without saving them.</string>
     <string name="settings_library_animated_album_cover_quality">Cover Quality</string>
     <string name="settings_library_animated_album_cover_quality_low">Low (%dp)</string>
     <string name="settings_library_animated_album_cover_quality_medium">Medium (%dp)</string>

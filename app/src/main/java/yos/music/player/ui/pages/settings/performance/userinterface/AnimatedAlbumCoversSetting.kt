@@ -32,7 +32,6 @@ import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
-import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SelectItem
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.pages.settings.SliderItem
@@ -111,7 +110,6 @@ fun AnimatedAlbumCoversSetting(navController: NavController) =
                             }
 
                         }
-                        ListHeader(content = stringResource(id = R.string.settings_library_animated_album_covers_desc))
 
                         GroupSpacerMedium()
 
@@ -187,7 +185,6 @@ fun AnimatedAlbumCoversSetting(navController: NavController) =
                                 }
                             )
                         }
-                        ListHeader(content = stringResource(id = R.string.settings_library_animated_album_covers_api_desc))
 
                         GroupSpacerMedium()
 
