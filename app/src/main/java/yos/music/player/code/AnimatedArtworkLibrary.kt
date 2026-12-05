@@ -2,6 +2,7 @@ package yos.music.player.code
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -34,6 +35,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class AnimatedArtworkQuality(val key: String, val maxDimension: Int)
 {
@@ -86,17 +88,30 @@ object AnimatedArtworkLibrary
     private val cacheEvictionMutex = Mutex()
     private val urlCacheMutex = Mutex()
     private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialTrimDone = AtomicBoolean(false)
+    private val hevcDimensionSupportCache = ConcurrentHashMap<Int, Boolean>()
     private var urlCacheLoaded = false
     private val urlCache = LinkedHashMap<String, CachedStreamEntry>()
 
-    private val deviceSupportsHevc: Boolean by lazy {
-        runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                !info.isEncoder && info.supportedTypes.any {
-                    it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+    private fun deviceSupportsHevc(maxDimension: Int): Boolean
+    {
+        return hevcDimensionSupportCache.getOrPut(maxDimension) {
+            runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                    if (info.isEncoder) {return@any false}
+                    val hevcType = info.supportedTypes.firstOrNull {
+                        it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+                    } ?: return@any false
+                    val capabilities = info.getCapabilitiesForType(hevcType)
+                    val supportsSize = capabilities.videoCapabilities?.isSizeSupported(maxDimension, maxDimension) == true
+                    val supportsMainProfile = capabilities.profileLevels.isEmpty() ||
+                        capabilities.profileLevels.any {
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                        }
+                    supportsSize && supportsMainProfile
                 }
-            }
-        }.getOrDefault(false)
+            }.getOrDefault(false)
+        }
     }
 
     private data class StreamVariant(
@@ -132,6 +147,8 @@ object AnimatedArtworkLibrary
     suspend fun resolveArtwork(context: Context, music: YosMediaItem): AnimatedArtworkSource? = withContext(Dispatchers.IO)
     {
         if (!SettingsLibrary.AnimatedAlbumCovers) {return@withContext null}
+
+        ensureInitialCacheTrim(context)
 
         val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
         localArtworkFile(music)?.takeIf { isPlayableVideoFile(it) }?.let {
@@ -242,13 +259,16 @@ object AnimatedArtworkLibrary
         }
     }
 
-    suspend fun invalidateCachedStreamUrl(context: Context, cacheKey: String)
+    private suspend fun ensureInitialCacheTrim(context: Context)
     {
-        invalidateCachedStreamUrlAsync(context, cacheKey).join()
+        if (!initialTrimDone.compareAndSet(false, true)) {return}
+        val limitMb = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb.coerceIn(CacheLimitMinMb, CacheLimitMaxMb)
+        trimCacheToLimit(context, limitMb)
     }
 
     suspend fun trimCacheToLimit(context: Context, maxSizeMb: Int): Int
     {
+        initialTrimDone.set(true)
         val appContext = context.applicationContext
         val maxBytes = maxSizeMb.coerceAtLeast(0).toLong() * BytesPerMegabyte
         return libraryScope.async {
@@ -260,6 +280,7 @@ object AnimatedArtworkLibrary
 
     suspend fun deleteCachedArtworkFiles(context: Context): Int = withContext(Dispatchers.IO)
     {
+        initialTrimDone.set(true)
         val deletedVideos = cacheEvictionMutex.withLock {
             val directory = cacheDirectory(context)
             var deletedCount = 0
@@ -284,6 +305,7 @@ object AnimatedArtworkLibrary
 
     suspend fun cachedArtworkFilesSizeBytes(context: Context): Long = withContext(Dispatchers.IO)
     {
+        ensureInitialCacheTrim(context)
         cacheDirectory(context)
             .listFiles()
             ?.filter { isCachedVideoFile(it) }
@@ -548,7 +570,9 @@ object AnimatedArtworkLibrary
         {
             val masterPlaylistText = readUrlText(hlsUrl)
             // MediaMuxer added MP4 HEVC muxing in Android 7.0 (API 24); stream-only mode plays HLS directly.
-            val canUseHevc = allowHevc && deviceSupportsHevc && (!resolveMp4 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+            val canUseHevc = allowHevc &&
+                deviceSupportsHevc(quality.maxDimension) &&
+                (!resolveMp4 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
             val selectedVariant = pickBestStreamVariant(masterPlaylistText, hlsUrl, quality, preferHevc = canUseHevc)
 
             if (selectedVariant == null)
@@ -580,7 +604,7 @@ object AnimatedArtworkLibrary
         masterPlaylistText: String,
         masterPlaylistUrl: String,
         quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM,
-        preferHevc: Boolean = deviceSupportsHevc
+        preferHevc: Boolean = deviceSupportsHevc(quality.maxDimension)
     ): String?
     {
         return pickBestStreamVariant(masterPlaylistText, masterPlaylistUrl, quality, preferHevc)?.url
