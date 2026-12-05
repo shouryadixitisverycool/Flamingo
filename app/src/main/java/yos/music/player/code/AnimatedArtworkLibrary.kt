@@ -25,12 +25,17 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 object AnimatedArtworkLibrary
 {
     private const val AnimatedArtworkDirectoryName = "anim"
+    private const val TallArtworkSuffix = ".tall"
+    private const val MaximumArtworkDirectoryLevels = 8
+    private val artworkFileExtensions = setOf("mp4", "m4v", "mov")
+    private val storageRootParents = setOf("/", "/storage", "/storage/emulated", "/mnt/media_rw", "/mnt/user/0")
     private const val AnimatedArtworkCacheDirectoryName = "animated_artwork"
     private const val ArtworkSearchEndpoint = "https://artwork.m8tec.top/api/v1/artwork/search"
     private const val NetworkTimeoutMilliseconds = 15000
@@ -40,6 +45,9 @@ object AnimatedArtworkLibrary
     private const val MaximumExpectedStartOffsetMicroseconds = 500_000L
     private val bandwidthRegex = Regex("BANDWIDTH=(\\d+)")
     private val invalidFileNameCharacters = Regex("[\\\\/:*?\"<>|]")
+    // Marks stay: Devanagari, Thai, Arabic and Hebrew write vowels as combining marks, so
+    // dropping them would make different album names match.
+    private val nonNameCharacters = Regex("[^\\p{L}\\p{M}\\p{N}]")
     private val hlsMapUriRegex = Regex("URI=\"([^\"]+)\"")
     private val resolutionRegex = Regex("RESOLUTION=(\\d+)x(\\d+)")
     private val artworkMutexes = ConcurrentHashMap<String, Mutex>()
@@ -51,16 +59,46 @@ object AnimatedArtworkLibrary
         val bandwidth: Long
     )
 
-    suspend fun resolveArtworkFile(context: Context, music: YosMediaItem): File? = withContext(Dispatchers.IO)
+    /**
+     * Animated artwork for one album. [square] goes in the cover card and comes from a local
+     * file or the API. [tall] is a 9:16 video shown full screen in portrait and only ever
+     * comes from a local `<album>.tall.mp4` file.
+     */
+    data class AnimatedArtwork(val square: File?, val tall: File?)
+
+    internal data class LocalArtworkCandidates(val square: List<File>, val tall: List<File>)
+
+    /**
+     * [preferTall] is true where a `.tall` video would play instead of the square one. Then the
+     * API isn't asked for a square video that would never be shown.
+     */
+    suspend fun resolveArtwork(context: Context, music: YosMediaItem, preferTall: Boolean): AnimatedArtwork? = withContext(Dispatchers.IO)
     {
         if (!SettingsLibrary.AnimatedAlbumCovers) {return@withContext null}
 
         val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
-        localArtworkFile(music)?.takeIf { isPlayableVideoFile(it) }?.let { return@withContext it }
+        val localCandidates = localArtworkCandidates(music, albumName)
+        val localSquareFile = localCandidates.square.firstOrNull { isPlayableVideoFile(it) }
+        // The nearest anim folder wins, so a per-album square video overrides a library-wide tall one.
+        val tallArtworkFile = localCandidates.tall.firstOrNull { isPlayableVideoFile(it) }
+            ?.takeUnless { localSquareFile != null && isInFartherAnimFolder(it, localSquareFile) }
+        val squareArtworkFile = when
+        {
+            localSquareFile != null -> localSquareFile
+            preferTall && tallArtworkFile != null -> null
+            else -> cachedOrDownloadedArtworkFile(context, music, albumName)
+        }
+
+        if (squareArtworkFile == null && tallArtworkFile == null) {null}
+        else {AnimatedArtwork(squareArtworkFile, tallArtworkFile)}
+    }
+
+    private suspend fun cachedOrDownloadedArtworkFile(context: Context, music: YosMediaItem, albumName: String): File?
+    {
         val cachedArtworkFile = cachedArtworkFile(context, music, albumName)
         val artworkMutex = artworkMutexes.getOrPut(cachedArtworkFile.absolutePath) { Mutex() }
 
-        artworkMutex.withLock {
+        return artworkMutex.withLock {
             if (cachedArtworkFile.exists())
             {
                 if (cachedArtworkFile.isFile && cachedArtworkFile.length() > 0L && normalizeCachedMp4File(cachedArtworkFile))
@@ -92,14 +130,121 @@ object AnimatedArtworkLibrary
         cacheDirectory(context).listFiles()?.sumOf { it.length() } ?: 0L
     }
 
-    private fun localArtworkFile(music: YosMediaItem): File?
+    private fun localArtworkCandidates(music: YosMediaItem, albumName: String): LocalArtworkCandidates
     {
-        val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val songPath = music.uri?.path ?: return null
-        val songDirectory = File(songPath).parentFile ?: return null
-        if (!songDirectory.isDirectory) {return null}
+        val empty = LocalArtworkCandidates(emptyList(), emptyList())
+        val songPath = music.uri?.path ?: return empty
+        val songDirectory = File(songPath).parentFile ?: return empty
+        if (!songDirectory.isDirectory) {return empty}
 
-        return animatedArtworkFile(songDirectory, albumName)
+        return findLocalArtworkCandidates(songDirectory, albumName)
+    }
+
+    /**
+     * Looks for `anim/<album>.mp4` and `anim/<album>.tall.mp4` next to the song and in every
+     * parent folder up to the storage root, nearest first. The v2.1.0 notes put `anim` in the
+     * library folder while the old lookup only checked the song's own folder, so songs kept in
+     * per-artist or per-album subfolders never matched (#23).
+     */
+    internal fun findLocalArtworkCandidates(songDirectory: File, albumName: String): LocalArtworkCandidates
+    {
+        val square = mutableListOf<File>()
+        val tall = mutableListOf<File>()
+
+        animatedArtworkDirectories(songDirectory).forEach { artworkDirectory ->
+            val artworkFiles = artworkDirectory.listFiles()?.filter { it.isFile } ?: return@forEach
+            square += matchingArtworkFiles(artworkFiles, albumName, tall = false)
+            tall += matchingArtworkFiles(artworkFiles, albumName, tall = true)
+        }
+
+        return LocalArtworkCandidates(square, tall)
+    }
+
+    internal fun animatedArtworkDirectories(songDirectory: File): List<File>
+    {
+        val artworkDirectories = mutableListOf<File>()
+        var directory: File? = songDirectory.absoluteFile
+
+        while (directory != null && directory.path != "/" && artworkDirectories.size < MaximumArtworkDirectoryLevels)
+        {
+            artworkDirectories += File(directory, AnimatedArtworkDirectoryName)
+            if (isStorageRoot(directory)) {break}
+            directory = directory.parentFile
+        }
+
+        return artworkDirectories
+    }
+
+    /**
+     * True when [artworkFile] sits in an `anim` folder further up the tree than [otherArtworkFile].
+     * All candidate folders lie on one path from the song up to the storage root, so the shorter
+     * folder path is the farther one.
+     */
+    internal fun isInFartherAnimFolder(artworkFile: File, otherArtworkFile: File): Boolean
+    {
+        val folderPath = artworkFile.absoluteFile.parent ?: return false
+        val otherFolderPath = otherArtworkFile.absoluteFile.parent ?: return false
+        return folderPath.length < otherFolderPath.length
+    }
+
+    private fun isStorageRoot(directory: File): Boolean
+    {
+        val parentPath = directory.parentFile?.path ?: return true
+        return parentPath in storageRootParents
+    }
+
+    /**
+     * Returns files in one `anim` folder that belong to [albumName], best match first.
+     *
+     * An exact name (ignoring case and Unicode normalization) wins. After that, names match if
+     * they agree once everything but letters, combining marks and digits is dropped. Android won't allow
+     * `\ / : * ? " < > |` in file names, so a user with the album "Sunset Drive: Vol. 1" may
+     * save "Sunset Drive_ Vol. 1.mp4", "Sunset Drive Vol. 1.mp4" or "Sunset Drive - Vol. 1.mp4".
+     */
+    internal fun matchingArtworkFiles(artworkFiles: List<File>, albumName: String, tall: Boolean): List<File>
+    {
+        val exactNames = setOf(
+            exactArtworkNameKey(albumName),
+            exactArtworkNameKey(animatedArtworkFileName(albumName).substringBeforeLast('.'))
+        )
+        val looseName = looseArtworkNameKey(albumName)
+
+        return artworkFiles
+            .mapNotNull { artworkFile ->
+                val extension = artworkFile.extension.lowercase(Locale.ROOT)
+                if (extension !in artworkFileExtensions) {return@mapNotNull null}
+
+                val baseName = artworkFile.name.dropLast(extension.length + 1)
+                val isTallFile = baseName.endsWith(TallArtworkSuffix, ignoreCase = true)
+                if (tall && !isTallFile) {return@mapNotNull null}
+
+                // A `.tall` file only counts as a square cover when its whole name is the album's,
+                // as for an album called "Stand.Tall".
+                val artworkAlbumName = if (tall) {baseName.dropLast(TallArtworkSuffix.length)} else {baseName}
+                val score = when
+                {
+                    exactArtworkNameKey(artworkAlbumName) in exactNames -> 2
+                    isTallFile && !tall -> return@mapNotNull null
+                    looseName.isNotEmpty() && looseArtworkNameKey(artworkAlbumName) == looseName -> 1
+                    else -> return@mapNotNull null
+                }
+
+                score to artworkFile
+            }
+            .sortedWith(compareByDescending<Pair<Int, File>> { it.first }.thenBy { it.second.name })
+            .map { it.second }
+    }
+
+    private fun exactArtworkNameKey(name: String): String
+    {
+        return Normalizer.normalize(name.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+    }
+
+    internal fun looseArtworkNameKey(name: String): String
+    {
+        return Normalizer.normalize(name, Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT)
+            .replace(nonNameCharacters, "")
     }
 
     private fun isPlayableVideoFile(artworkFile: File): Boolean
@@ -138,11 +283,6 @@ object AnimatedArtworkLibrary
             .ifEmpty { "animated_artwork" }
 
         return "$safeAlbumName.mp4"
-    }
-
-    internal fun animatedArtworkFile(songDirectory: File, albumName: String): File
-    {
-        return File(File(songDirectory, AnimatedArtworkDirectoryName), animatedArtworkFileName(albumName))
     }
 
     private fun buildSearchUrl(music: YosMediaItem, albumName: String): String?

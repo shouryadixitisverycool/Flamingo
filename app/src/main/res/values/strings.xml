@@ -27,7 +27,7 @@
     <string name="settings_library_artist_split_hint">Use one separator per line. Default: ,</string>
     <string name="settings_library_artist_split_placeholder">Enter one separator per line</string>
     <string name="settings_library_animated_album_covers">Animated Album Covers</string>
-    <string name="settings_library_animated_album_covers_desc">Plays local album MP4s from the song directory’s anim folder. API downloads are stored in the app cache.</string>
+    <string name="settings_library_animated_album_covers_desc">Plays local album videos from an anim folder next to your songs or in any folder above them. API downloads are stored in the app cache.</string>
     <string name="settings_library_animated_album_covers_use_api">Use API (requires internet)</string>
     <string name="settings_library_animated_album_cover_blacklist">Animated Cover Blacklist</string>
     <string name="settings_library_animated_album_cover_blacklist_placeholder">One album per line</string>
