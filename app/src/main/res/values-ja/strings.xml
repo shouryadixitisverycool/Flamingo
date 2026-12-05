@@ -274,4 +274,5 @@
     <string name="settings_stats_export_done_toast">統計をエクスポートしました</string>
     <string name="settings_stats_export_failed_toast">エクスポートに失敗しました</string>
     <string name="settings_stats_cancel">キャンセル</string>
+    <string name="now_playing_audio_output">オーディオ出力</string>
 </resources>

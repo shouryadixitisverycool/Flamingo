@@ -273,4 +273,5 @@
     <string name="settings_stats_export_done_toast">统计数据已导出</string>
     <string name="settings_stats_export_failed_toast">导出失败</string>
     <string name="settings_stats_cancel">取消</string>
+    <string name="now_playing_audio_output">音频输出</string>
 </resources>
