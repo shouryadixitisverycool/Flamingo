@@ -191,30 +191,46 @@ object AudioMetadataUtils {
         }
     }
 
+    /**
+     * Bitrate in kbps and sample rate in Hz, each 0 when unknown.
+     *
+     * TagLib reports a stream it can't parse (a WebM or AAC file saved as .mp3, say) as 0
+     * rather than null, so 0 counts as missing and falls through to MediaExtractor.
+     */
     fun getQualityInfos(filePath: String): Pair<Int, Int> {
         val songFile = File(filePath)
-        var bitrate: Int
-        var sampleRate: Int
+        var bitrate = 0
+        var sampleRate = 0
 
-        ParcelFileDescriptor.open(songFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            val audioProperties = TagLib.getAudioProperties(fd.dup().detachFd(), AudioPropertiesReadStyle.Fast)
-            bitrate = audioProperties?.bitrate ?: -1
-            sampleRate = audioProperties?.sampleRate ?: -1
+        try {
+            ParcelFileDescriptor.open(songFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                val audioProperties = TagLib.getAudioProperties(fd.dup().detachFd(), AudioPropertiesReadStyle.Fast)
+                bitrate = knownQualityValue(audioProperties?.bitrate)
+                sampleRate = knownQualityValue(audioProperties?.sampleRate)
+            }
+        } catch (e: Exception) {
+            // Unreadable or vanished file, or JNI failure. MediaExtractor gets a chance below.
+            Log.w(tag, "Can't open for audio properties: $filePath", e)
         }
 
-        if (bitrate == -1 || sampleRate == -1) {
+        if (bitrate == 0 || sampleRate == 0) {
             val extractor = MediaExtractor()
             try {
                 extractor.setDataSource(filePath)
-                val format = extractor.getTrackFormat(0)
-                if (bitrate == -1) {
-                    bitrate = format.getInteger(MediaFormat.KEY_BIT_RATE)
-                }
-                if (sampleRate == -1) {
-                    sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                val format = (0 until extractor.trackCount)
+                    .map { extractor.getTrackFormat(it) }
+                    .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                if (format != null) {
+                    if (bitrate == 0 && format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                        // MediaFormat reports bits per second; TagLib and the UI use kbps.
+                        bitrate = bitrateKbps(format.getInteger(MediaFormat.KEY_BIT_RATE))
+                    }
+                    if (sampleRate == 0 && format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        sampleRate = knownQualityValue(format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+                    }
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w(tag, "MediaExtractor failed to read: $filePath", e)
             } finally {
                 extractor.release()
             }
@@ -222,5 +238,11 @@ object AudioMetadataUtils {
 
         return Pair(bitrate, sampleRate)
     }
+
+    /** TagLib, MediaFormat and ExoPlayer's Format.NO_VALUE all mean "unknown" with 0 or -1. */
+    internal fun knownQualityValue(value: Int?): Int = value?.takeIf { it > 0 } ?: 0
+
+    /** Converts a bits-per-second bitrate (MediaFormat / ExoPlayer) to kbps, or 0 when unknown. */
+    internal fun bitrateKbps(bps: Int): Int = knownQualityValue(bps / 1000)
 
 }
