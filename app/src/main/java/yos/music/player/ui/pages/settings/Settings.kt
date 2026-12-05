@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.code.utils.player.CrossfadePolicy
+import yos.music.player.code.utils.player.PlaybackFadeEngine
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.UI
@@ -131,11 +134,50 @@ fun Settings(navController: NavController) =
                             SwitchItem(
                                 title = stringResource(id = R.string.settings_audio_fade_in_out),
                                 // desc = stringResource(id = R.string.settings_audio_fade_in_out_desc),
-                                onClick = { },
+                                onClick = {
+                                    SettingsLibrary.FadePlay = !SettingsLibrary.FadePlay
+                                },
                                 checkedLambda = { SettingsLibrary.FadePlay }
                             )
                         }
                         ListHeader(content = stringResource(id = R.string.settings_audio_fade_in_out_desc))
+
+                        GroupSpacerMedium()
+                        RoundColumn {
+                            val offLabel = stringResource(id = R.string.settings_audio_crossfade_off)
+                            val secondsFormat = stringResource(id = R.string.settings_audio_crossfade_seconds)
+                            val crossfadeLabels = remember(offLabel, secondsFormat) {
+                                CrossfadePolicy.DURATION_OPTIONS_MS.associateWith { ms ->
+                                    if (ms == 0L) offLabel else secondsFormat.format(ms / 1_000L)
+                                }
+                            }
+                            val crossfadeMs = SettingsLibrary.CrossfadeDurationMs
+                            SelectItem(
+                                title = stringResource(id = R.string.settings_audio_crossfade),
+                                items = crossfadeLabels.values.toList(),
+                                value = crossfadeLabels[crossfadeMs] ?: secondsFormat.format(crossfadeMs / 1_000L),
+                                onValueChange = { label ->
+                                    crossfadeLabels.entries.firstOrNull { it.value == label }?.let {
+                                        SettingsLibrary.CrossfadeDurationMs = it.key
+                                        PlaybackFadeEngine.active?.onSettingsChanged()
+                                    }
+                                }
+                            )
+                            Divider()
+                            SwitchItem(
+                                enabled = crossfadeMs > 0L,
+                                title = stringResource(id = R.string.settings_audio_crossfade_album_gapless),
+                                onClick = if (crossfadeMs > 0L) {
+                                    {
+                                        SettingsLibrary.CrossfadeKeepAlbumsGapless =
+                                            !SettingsLibrary.CrossfadeKeepAlbumsGapless
+                                        PlaybackFadeEngine.active?.onSettingsChanged()
+                                    }
+                                } else null,
+                                checkedLambda = { SettingsLibrary.CrossfadeKeepAlbumsGapless }
+                            )
+                        }
+                        ListHeader(content = stringResource(id = R.string.settings_audio_crossfade_desc))
 
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_play))

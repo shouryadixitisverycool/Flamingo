@@ -1,0 +1,357 @@
+name: Nightly
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check branch and signing secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: nightly
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.gate.outputs.configured }}
+    steps:
+      - name: Verify branch and signing secrets
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          KEYSTORE_B64: ${{ secrets.NIGHTLY_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NIGHTLY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NIGHTLY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NIGHTLY_KEY_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/master" ]]; then
+            echo "::error::Nightly builds may only run from master (got $GITHUB_REF)."
+            exit 1
+          fi
+
+          missing=()
+          [[ -z "$KEYSTORE_B64" ]] && missing+=("NIGHTLY_KEYSTORE_BASE64")
+          [[ -z "$STORE_PASSWORD" ]] && missing+=("NIGHTLY_KEYSTORE_PASSWORD")
+          [[ -z "$KEY_ALIAS" ]] && missing+=("NIGHTLY_KEY_ALIAS")
+          [[ -z "$KEY_PASSWORD" ]] && missing+=("NIGHTLY_KEY_PASSWORD")
+
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+              echo "::error::Missing nightly signing secrets: ${missing[*]}. See docs/RELEASING.md."
+              exit 1
+            fi
+            echo "::notice::Skipping nightly publish; missing signing secrets (${missing[*]}). See docs/RELEASING.md."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Test and build signed nightly APK
+    needs: check
+    if: needs.check.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: nightly
+    permissions:
+      contents: read
+    concurrency:
+      group: nightly-build
+      cancel-in-progress: true
+    outputs:
+      apk_name: ${{ steps.assets.outputs.apk_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      artifact_name: ${{ steps.artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute nightly version and notes
+        id: meta
+        run: |
+          BASE_VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=?[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' app/build.gradle | head -n1)
+          if [[ -z "$BASE_VERSION" ]]; then
+            echo "::error::Could not parse versionName from app/build.gradle."
+            exit 1
+          fi
+
+          COMMIT_SHA=$(git rev-parse HEAD)
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          BUILD_DATE=$(date -u +%Y%m%d)
+          # Monotonic UTC epoch minutes (always > local defaultVersionCode and immune to workflow renames).
+          VERSION_CODE=$(( $(date -u +%s) / 60 ))
+          VERSION_SUFFIX="-nightly.${BUILD_DATE}.${SHORT_SHA}"
+          FULL_VERSION="${BASE_VERSION}${VERSION_SUFFIX}"
+
+          NOTES_DIR="$RUNNER_TEMP/nightly-bundle/notes"
+          mkdir -p "$NOTES_DIR"
+          NOTES_FILE="$NOTES_DIR/nightly-notes.md"
+          LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+
+          {
+            echo "<!-- nightly-version-code: ${VERSION_CODE} -->"
+            echo "Automated nightly build from \`master\` (\`${SHORT_SHA}\`)."
+            echo ""
+            echo "- Version: \`${FULL_VERSION}\` (code \`${VERSION_CODE}\`)"
+            echo "- Built: ${BUILD_DATE} (UTC)"
+            echo "- Package ID: \`yos.music.player.nightly\` (installs side-by-side as Flamingo Nightly without affecting stable Flamingo)"
+            echo ""
+            if [[ -n "$LAST_TAG" ]]; then
+              echo "## Changes since ${LAST_TAG}"
+              echo ""
+              CHANGES=$(git log "${LAST_TAG}..HEAD" --no-merges --max-count=30 --pretty=format:'- %s (`%h`)')
+              if [[ -n "$CHANGES" ]]; then
+                printf '%s\n' "$CHANGES"
+              else
+                echo "- No commits since ${LAST_TAG}."
+              fi
+            else
+              echo "## Recent commits"
+              echo ""
+              git log --no-merges --max-count=20 --pretty=format:'- %s (`%h`)'
+              echo ""
+            fi
+          } > "$NOTES_FILE"
+
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_suffix=$VERSION_SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "full_version=$FULL_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+
+      # R8 on a Compose app needs more than the 2 GB set in gradle.properties.
+      - name: Raise Gradle heap
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nightly-test-reports
+          path: '**/build/reports/tests/'
+          retention-days: 7
+
+      - name: Decode nightly keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.NIGHTLY_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/nightly-keystore.jks"
+
+      - name: Build signed nightly APK
+        env:
+          NIGHTLY_STORE_FILE: ${{ runner.temp }}/nightly-keystore.jks
+          NIGHTLY_STORE_PASSWORD: ${{ secrets.NIGHTLY_KEYSTORE_PASSWORD }}
+          NIGHTLY_KEY_ALIAS: ${{ secrets.NIGHTLY_KEY_ALIAS }}
+          NIGHTLY_KEY_PASSWORD: ${{ secrets.NIGHTLY_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_SUFFIX: ${{ steps.meta.outputs.version_suffix }}
+        run: |
+          ./gradlew assembleNightly \
+            -Pflamingo.versionCode="$VERSION_CODE" \
+            -Pflamingo.versionNameSuffix="$VERSION_SUFFIX"
+
+      - name: Verify APK signature and stage assets
+        id: assets
+        env:
+          FULL_VERSION: ${{ steps.meta.outputs.full_version }}
+          EXPECTED_CERT_SHA256: ${{ vars.NIGHTLY_CERT_SHA256 }}
+        run: |
+          APK_NAME="Flamingo-${FULL_VERSION}.apk"
+          APK_PATH="app/build/outputs/apk/nightly/${APK_NAME}"
+          if [[ ! -f "$APK_PATH" ]]; then
+            echo "::error::Expected signed APK not found at $APK_PATH"
+            ls -la app/build/outputs/apk/nightly/ || true
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER=""
+          if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT/build-tools" ]]; then
+            APKSIGNER=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          fi
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "::error::apksigner not found under Android SDK (${SDK_ROOT:-unset})."
+            exit 1
+          fi
+
+          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+          echo "$VERIFY_OUT"
+
+          if [[ -n "$EXPECTED_CERT_SHA256" ]]; then
+            NORMALIZED_EXPECTED=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+            ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | sed -nE 's/^Signer #1 certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F]+).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')
+            if [[ "$ACTUAL_SHA256" != "$NORMALIZED_EXPECTED" ]]; then
+              echo "::error::Signing certificate SHA-256 ($ACTUAL_SHA256) does not match NIGHTLY_CERT_SHA256 ($NORMALIZED_EXPECTED)."
+              exit 1
+            fi
+          fi
+
+          ASSETS_DIR="$RUNNER_TEMP/nightly-bundle/assets"
+          mkdir -p "$ASSETS_DIR"
+          cp "$APK_PATH" "$ASSETS_DIR/"
+
+          MAPPING_PATH="app/build/outputs/mapping/nightly/mapping.txt"
+          if [[ -f "$MAPPING_PATH" ]]; then
+            gzip -n -c "$MAPPING_PATH" > "$ASSETS_DIR/Flamingo-${FULL_VERSION}-mapping.txt.gz"
+          fi
+
+          (cd "$ASSETS_DIR" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
+
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Set artifact name
+        id: artifact
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: echo "name=nightly-bundle-${RUN_ID}-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload staged nightly bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/nightly-bundle
+          retention-days: 1
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nightly-keystore.jks"
+
+  publish:
+    name: Attest and publish rolling nightly pre-release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nightly
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    concurrency:
+      group: nightly-publish
+      cancel-in-progress: false
+    steps:
+      - name: Check published nightly version
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          ERR_FILE="$RUNNER_TEMP/gh-nightly-view.err"
+          set +e
+          RELEASE_JSON=$(gh release view nightly --json body,assets 2>"$ERR_FILE")
+          RC=$?
+          set -e
+
+          if [[ "$RC" -eq 0 ]]; then
+            BODY=$(printf '%s' "$RELEASE_JSON" | jq -r '.body // ""')
+            PUBLISHED_CODE=$(printf '%s\n' "$BODY" | sed -nE \
+              -e 's/.*<!-- nightly-version-code: ([0-9]+) -->.*/\1/p' \
+              -e 's/.*\(code `([0-9]+)`\).*/\1/p' \
+              | head -n1)
+
+            if [[ -n "$PUBLISHED_CODE" && "$VERSION_CODE" -lt "$PUBLISHED_CODE" ]]; then
+              echo "::notice::Skipping stale nightly publish (incoming versionCode=${VERSION_CODE} < published versionCode=${PUBLISHED_CODE})."
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name' > "$RUNNER_TEMP/existing-nightly-assets.txt"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          elif grep -qi "release not found" "$ERR_FILE"; then
+            : > "$RUNNER_TEMP/existing-nightly-assets.txt"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            cat "$ERR_FILE" >&2
+            echo "::error::Failed to query nightly GitHub Release state."
+            exit 1
+          fi
+
+      - name: Download staged nightly bundle
+        if: steps.state.outputs.should_publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: ${{ runner.temp }}/nightly-bundle
+
+      - name: Attest build provenance
+        if: steps.state.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ runner.temp }}/nightly-bundle/assets/${{ needs.build.outputs.apk_name }}
+
+      - name: Update nightly tag and pre-release
+        if: steps.state.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXISTS: ${{ steps.state.outputs.exists }}
+          ASSETS_DIR: ${{ runner.temp }}/nightly-bundle/assets
+          NOTES_FILE: ${{ runner.temp }}/nightly-bundle/notes/nightly-notes.md
+          COMMIT_SHA: ${{ needs.build.outputs.commit_sha }}
+          BUILD_DATE: ${{ needs.build.outputs.build_date }}
+          SHORT_SHA: ${{ needs.build.outputs.short_sha }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" \
+              -f sha="$COMMIT_SHA" \
+              -F force=true >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/nightly" \
+              -f sha="$COMMIT_SHA" >/dev/null
+          fi
+
+          TITLE="Flamingo Nightly (${BUILD_DATE} · ${SHORT_SHA})"
+          if [[ "$EXISTS" == "true" ]]; then
+            # Upload new assets before pruning stale ones so the release is never empty.
+            gh release upload nightly "$ASSETS_DIR"/* --clobber
+            gh release edit nightly \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease \
+              --latest=false
+
+            while IFS= read -r asset; do
+              if [[ -n "$asset" && ! -e "$ASSETS_DIR/$asset" ]]; then
+                gh release delete-asset nightly "$asset" --yes
+              fi
+            done < "$RUNNER_TEMP/existing-nightly-assets.txt"
+          else
+            gh release create nightly "$ASSETS_DIR"/* \
+              --verify-tag \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease \
+              --latest=false
+          fi

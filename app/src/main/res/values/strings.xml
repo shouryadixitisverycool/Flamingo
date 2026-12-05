@@ -9,8 +9,7 @@
     <string name="page_library_songs">Songs</string>
     <string name="page_settings_title">Settings</string>
     <string name="page_library_title">Library</string>
-    <string name="home_recommend_title">Try These</string>
-    <string name="home_recommend_subtitle">From Your Library</string>
+    <string name="home_your_mix_title">Your Mix</string>
     <string name="home_recently_played_title">Recently Played</string>
     <string name="playlist_unavailable_title">Unable to Display Playlist</string>
     <string name="tip_scanning">Pulling songs from the library…</string>
@@ -48,7 +47,12 @@
     <string name="settings_others">Others</string>
     <string name="settings_others_about">About</string>
     <string name="settings_others_about_desc">About Flamingo.</string>
-    <string name="settings_audio_fade_in_out_desc">Volume fades in / out when playing / pausing.</string>
+    <string name="settings_audio_fade_in_out_desc">Volume fades in and out when you play, pause, skip or seek.</string>
+    <string name="settings_audio_crossfade">Crossfade</string>
+    <string name="settings_audio_crossfade_off">Off</string>
+    <string name="settings_audio_crossfade_seconds">%d s</string>
+    <string name="settings_audio_crossfade_album_gapless">Keep albums gapless</string>
+    <string name="settings_audio_crossfade_desc">Crossfade blends the end of a song into the start of the next. With Keep albums gapless on, the next track of the same album follows without a crossfade.</string>
     <string name="tip_no_lyrics">Lyrics not ready</string>
     <string name="settings_others_statusbarlyric_basic_switch">Master Switch</string>
     <string name="settings_others_statusbarlyric_basic">Basic</string>
@@ -291,4 +295,13 @@
     <string name="settings_stats_export_done_toast">Statistics exported</string>
     <string name="settings_stats_export_failed_toast">Export failed</string>
     <string name="settings_stats_cancel">Cancel</string>
+
+    <!-- Library: pinned and recently added albums -->
+    <string name="album_action_pin">Pin Album</string>
+    <string name="album_action_unpin">Unpin Album</string>
+    <string name="album_pin_toast">Pinned “%1$s”</string>
+    <string name="album_unpin_toast">Unpinned “%1$s”</string>
+    <string name="page_library_pinned_albums">Pinned</string>
+    <string name="page_library_recently_added">Recently Added</string>
+    <string name="now_playing_audio_output">Audio output</string>
 </resources>

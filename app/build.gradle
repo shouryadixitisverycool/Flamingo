@@ -15,19 +15,38 @@ if (localPropertiesFile.exists()) {
     }
 }
 
+def resolveSigningProp = { String propKey, String envKey ->
+    def value = localProperties.getProperty(propKey)
+    if (value != null && !value.trim().isEmpty()) {
+        return value
+    }
+    def envValue = System.getenv(envKey)
+    return (envValue != null && !envValue.trim().isEmpty()) ? envValue : null
+}
+
 android {
     namespace 'yos.music.player'
     compileSdk 34
 
     signingConfigs {
         release {
-            def releaseStoreFile = localProperties.getProperty("flamingo.release.storeFile")
+            def releaseStoreFile = resolveSigningProp("flamingo.release.storeFile", "RELEASE_STORE_FILE")
 
             if (releaseStoreFile != null) {
                 storeFile rootProject.file(releaseStoreFile)
-                storePassword localProperties.getProperty("flamingo.release.storePassword")
-                keyAlias localProperties.getProperty("flamingo.release.keyAlias")
-                keyPassword localProperties.getProperty("flamingo.release.keyPassword")
+                storePassword resolveSigningProp("flamingo.release.storePassword", "RELEASE_STORE_PASSWORD")
+                keyAlias resolveSigningProp("flamingo.release.keyAlias", "RELEASE_KEY_ALIAS")
+                keyPassword resolveSigningProp("flamingo.release.keyPassword", "RELEASE_KEY_PASSWORD")
+            }
+        }
+        nightly {
+            def nightlyStoreFile = resolveSigningProp("flamingo.nightly.storeFile", "NIGHTLY_STORE_FILE")
+
+            if (nightlyStoreFile != null) {
+                storeFile rootProject.file(nightlyStoreFile)
+                storePassword resolveSigningProp("flamingo.nightly.storePassword", "NIGHTLY_STORE_PASSWORD")
+                keyAlias resolveSigningProp("flamingo.nightly.keyAlias", "NIGHTLY_KEY_ALIAS")
+                keyPassword resolveSigningProp("flamingo.nightly.keyPassword", "NIGHTLY_KEY_PASSWORD")
             }
         }
     }
@@ -36,7 +55,10 @@ android {
         applicationId "yos.music.player"
         minSdk 23
         targetSdk 34
-        versionCode 3
+        def defaultVersionCode = 3
+        versionCode project.hasProperty("flamingo.versionCode")
+            ? project.property("flamingo.versionCode").toString().toInteger()
+            : defaultVersionCode
         versionName "2.1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -54,20 +76,35 @@ android {
             minifyEnabled true
             zipAlignEnabled true
             shrinkResources true
-            // Without a keystore in local.properties (as in CI), build an
+            // Without a keystore configured (as in PR CI), build an
             // unsigned release APK instead of failing validateSigningRelease.
             if (signingConfigs.release.storeFile != null) {
                 signingConfig signingConfigs.release
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            applicationVariants.all { variant ->
-                variant.outputs.all {
-                    def appName = "Flamingo"
-                    def versionName = variant.versionName
-                    def date = new Date().format('yyMMddHHmm')
-                    outputFileName = "${appName}_${versionName}_${date}.ApK"
-                }
-            }
+        }
+        nightly {
+            initWith release
+            matchingFallbacks = ['release']
+            applicationIdSuffix ".nightly"
+            versionNameSuffix project.hasProperty("flamingo.versionNameSuffix")
+                ? project.property("flamingo.versionNameSuffix").toString()
+                : "-nightly"
+            // Never inherit the release signing config onto nightly builds.
+            signingConfig signingConfigs.nightly.storeFile != null ? signingConfigs.nightly : null
+        }
+    }
+
+    sourceSets {
+        nightly {
+            baselineProfiles.srcDirs += 'src/release/generated/baselineProfiles'
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            def suffix = variant.buildType.name == "debug" ? "-debug" : ""
+            outputFileName = "Flamingo-${variant.versionName}${suffix}.apk"
         }
     }
 
@@ -109,6 +146,23 @@ android {
         warning 'MissingTranslation'
     }
 
+}
+
+androidComponents {
+    // Keep nightly out of :app:generateBaselineProfile (Journeys.kt targets
+    // yos.music.player). Nightly reuses the release profile via sourceSets.nightly.
+    beforeVariants(selector().withBuildType("nonMinifiedNightly")) { variantBuilder ->
+        variantBuilder.enable = false
+    }
+    beforeVariants(selector().withBuildType("benchmarkNightly")) { variantBuilder ->
+        variantBuilder.enable = false
+    }
+}
+
+baselineProfile {
+    warnings {
+        disabledVariants = false
+    }
 }
 
 dependencies {

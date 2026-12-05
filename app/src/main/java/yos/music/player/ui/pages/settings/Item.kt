@@ -22,13 +22,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.alexzhirkevich.cupertino.CupertinoSwitch
+import io.github.alexzhirkevich.cupertino.CupertinoSwitchDefaults
+import io.github.alexzhirkevich.cupertino.theme.CupertinoColors
+import io.github.alexzhirkevich.cupertino.theme.systemGreen
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.ui.widgets.basic.YosWrapper
@@ -147,12 +149,25 @@ fun SwitchItem(
         }
         onClick?.invoke()
     }) {
-        CupertinoSwitch(checked = checkedLambda(), onCheckedChange = {
-            if (onClick != null){
-                Vibrator.click(context)
-            }
-            onClick?.invoke()
-        }, modifier = Modifier.height(25.dp))
+        CupertinoSwitch(
+            checked = checkedLambda(),
+            onCheckedChange = {
+                if (onClick != null) {
+                    Vibrator.click(context)
+                }
+                onClick?.invoke()
+            },
+            // CupertinoSwitch always draws at 51x31dp (requiredSize). The 25dp height only
+            // shrinks its layout slot so switch rows stay compact; it overflows 3dp each side.
+            modifier = Modifier.height(25.dp),
+            enabled = enabled,
+            // DefaultItem already fades disabled rows. Keep the normal checked track color here
+            // so on-switches aren't faded twice (the library default multiplies checked by 0.33,
+            // while disabledUncheckedTrackColor already matches uncheckedTrackColor).
+            colors = CupertinoSwitchDefaults.colors(
+                disabledCheckedTrackColor = CupertinoColors.systemGreen,
+            ),
+        )
     }
 }
 
@@ -173,13 +188,10 @@ fun DefaultItem(
                     onClick()
                 }
             )
-            .padding(horizontal = 15.dp, vertical = 11.dp)
-            .graphicsLayer {
-                if (!enabled) {
-                    // compositingStrategy = CompositingStrategy.Offscreen
-                    alpha = 0.6f
-                }
-            },
+            // Apply alpha outside the padding: a faded layer renders offscreen and clips to
+            // its bounds, which would cut off the switch where it overflows its 25dp slot.
+            .alpha(if (enabled) 1f else 0.6f)
+            .padding(horizontal = 15.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(

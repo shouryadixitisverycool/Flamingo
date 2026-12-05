@@ -2,13 +2,10 @@ package yos.music.player.ui.pages.library.albums
 
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,20 +17,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import yos.music.player.R
+import yos.music.player.data.libraries.AlbumPinLibrary
 import yos.music.player.data.libraries.MusicLibrary
+import yos.music.player.data.libraries.pinnedFirst
 import yos.music.player.data.objects.LibraryObject
 import yos.music.player.ui.UI
 import yos.music.player.ui.toUI
-import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.SearchTextField
-import yos.music.player.ui.widgets.basic.ShadowImage
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleWithLazyVerticalGrid
 import yos.music.player.ui.widgets.basic.YosWrapper
@@ -48,20 +44,21 @@ fun LocalAlbums(
         Modifier
             .fillMaxSize()
     ) {
-        val albumsList = remember("LocalAlbums_albumsList") {
-            MusicLibrary.albums
+        // Pinned albums first, then the rest in library order. Both reads are snapshot
+        // state, so pinning from the long-press sheet reorders the grid in place.
+        val allAlbums = MusicLibrary.albums
+        val pinnedAlbums = AlbumPinLibrary.pinnedAlbums
+        val albumsList = remember(allAlbums, pinnedAlbums) {
+            pinnedFirst(allAlbums, pinnedAlbums)
         }
+        val actionSheetTarget = remember { mutableStateOf<String?>(null) }
+        AlbumActionSheet(target = actionSheetTarget)
 
         val searchText = remember("LocalAlbums_searchText") {
             mutableStateOf("")
         }
 
-        val hideMusic = remember("LocalAlbums_showMusic") {
-            derivedStateOf {
-                albumsList.isEmpty()
-            }
-        }
-        if (hideMusic.value) {
+        if (albumsList.isEmpty()) {
             val message =
                 stringResource(
                     id = R.string.tip_no_song
@@ -83,24 +80,18 @@ fun LocalAlbums(
             }
         } else {
             val useSearch = remember { derivedStateOf { searchText.value.isNotEmpty() } }
-            val list = remember { mutableStateOf(albumsList) }
+            val filteredList = remember { mutableStateOf(albumsList) }
 
             YosWrapper {
-                LaunchedEffect(searchText.value) {
-                    withContext(Dispatchers.IO) {
-                        val filteredList = withContext(Dispatchers.IO) {
-                            if (useSearch.value) {
-                                MusicLibrary.albums.asSequence().filter { album ->
-                                    album.contains(searchText.value, ignoreCase = true)
-                                }.toList()
-                            } else {
-                                albumsList
-                            }
-                        }
-                        list.value = filteredList
+                LaunchedEffect(searchText.value, albumsList) {
+                    if (!useSearch.value) return@LaunchedEffect
+                    val query = searchText.value
+                    filteredList.value = withContext(Dispatchers.Default) {
+                        albumsList.filter { album -> album.contains(query, ignoreCase = true) }
                     }
                 }
             }
+            val displayedAlbums = if (useSearch.value) filteredList.value else albumsList
 
             val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -129,13 +120,17 @@ fun LocalAlbums(
                 stickyContentHeight = 61.dp,
             ) {
                 itemsIndexed(
-                    list.value,
+                    displayedAlbums,
                     key = { _, album -> album }/*,
                     contentType = { _, _ -> "LocalAlbums_item" }*/
                 ) { _, album ->
-                    AlbumItems(
+                    AlbumTile(
                         albumName = album,
-                        animatedContentScope = animatedContentScope,
+                        modifier = Modifier
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                            .fillMaxWidth(),
+                        showPinBadge = true,
+                        onLongClick = { actionSheetTarget.value = album },
                     ) {
                         LibraryObject.setTargetAlbumName(album)
                         navController.toUI(UI.AlbumInfo)
@@ -143,53 +138,5 @@ fun LocalAlbums(
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-private fun LazyGridItemScope.AlbumItems(
-    albumName: String,
-    animatedContentScope: AnimatedContentScope,
-    onClick: () -> Unit
-) {
-    val songs = MusicLibrary.Album[albumName]
-    Column(
-        Modifier
-            .animateItem(fadeInSpec = null, fadeOutSpec = null)
-            .fillMaxWidth()
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onClick
-            )
-    ) {
-        ShadowImage(
-            dataLambda = { songs.getOrNull(0)?.thumb },
-            contentDescription = "Album",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 5.dp),
-            shadowAlpha = 0f,
-            cornerRadius = 7.dp,
-            imageQuality = ImageQuality.HIGH
-        )
-        Text(
-            text = albumName,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .alpha(0.9f)
-        )
-
-        Text(
-            text = stringResource(id = R.string.page_library_album_desc, songs.size),
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.6f),
-            lineHeight = 17.sp
-        )
     }
 }

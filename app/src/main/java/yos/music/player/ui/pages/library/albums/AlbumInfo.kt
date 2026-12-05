@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.data.libraries.AlbumPinLibrary
 import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.PlayList
@@ -150,6 +151,7 @@ fun AlbumInfo(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val searchText = rememberSaveable(albumName.value) {
         mutableStateOf("")
     }
@@ -318,6 +320,19 @@ fun AlbumInfo(
                     onBack = { addToPlaylistExpanded.value = false },
                 )
             }
+        }
+        FloatingMenuItemDivider()
+        val albumPinned = AlbumPinLibrary.isPinned(albumName.value)
+        FloatingMenuItem(
+            label = stringResource(
+                id = if (albumPinned) R.string.album_action_unpin else R.string.album_action_pin
+            ),
+            icon = painterResource(
+                id = if (albumPinned) R.drawable.ic_action_unpin else R.drawable.ic_action_pin
+            ),
+        ) {
+            overflowSheetOpen.value = false
+            toggleAlbumPin(context, albumName.value)
         }
     }
 
