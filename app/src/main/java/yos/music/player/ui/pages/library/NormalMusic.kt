@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.navigation.NavController
-import com.github.promeg.pinyinhelper.Pinyin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -107,10 +106,12 @@ import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.SettingsLibrary.EnableDescending
 import yos.music.player.data.libraries.SettingsLibrary.SongSort
 import yos.music.player.data.libraries.YosMediaItem
+import yos.music.player.data.libraries.artistSortKey
 import yos.music.player.data.libraries.artistsList
 import yos.music.player.data.libraries.defaultArtists
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.libraries.lazyListKey
+import yos.music.player.data.libraries.pinyinSortKey
 import yos.music.player.data.objects.LibraryObject
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.pages.library.playlists.PendingPlayListDeletion
@@ -849,17 +850,13 @@ internal object SongSortCache {
         val keys = arrayOfNulls<String>(source.size)
         source.forEachIndexed { i, song ->
             keys[i] = when (sort) {
-                SettingsLibrary.SongSortEnum.MUSIC_TITLE.ordinal -> Pinyin.toPinyin(
-                    (song.title ?: defaultTitle)[0]
-                )
+                SettingsLibrary.SongSortEnum.MUSIC_TITLE.ordinal -> (song.title ?: defaultTitle).pinyinSortKey()
 
                 SettingsLibrary.SongSortEnum.MUSIC_DURATION.ordinal -> song.duration
-                SettingsLibrary.SongSortEnum.ARTIST_NAME.ordinal -> Pinyin.toPinyin(
-                    (song.artistsList ?: defaultArtists).first()[0]
-                )
+                SettingsLibrary.SongSortEnum.ARTIST_NAME.ordinal -> song.artistSortKey
 
                 SettingsLibrary.SongSortEnum.MODIFIED_DATE.ordinal -> song.modifiedDate ?: 0
-                else -> Pinyin.toPinyin((song.title ?: defaultTitle)[0])
+                else -> (song.title ?: defaultTitle).pinyinSortKey()
             }.toString()
         }
         val sorted = source.indices.sortedBy { keys[it]!! }.map { source[it] }
@@ -880,10 +877,8 @@ private fun List<YosMediaItem>.sortForPlaylist(): List<YosMediaItem> {
     // One key per song, then a stable sort on the precomputed keys.
     val sorted = when (sort) {
         PlayListSort.Manual -> return if (descending) reversed() else this
-        PlayListSort.Title -> sortedByPrecomputed { Pinyin.toPinyin((it.title ?: defaultTitle)[0]) }
-        PlayListSort.Artist -> sortedByPrecomputed {
-            Pinyin.toPinyin(((it.artistsList ?: defaultArtists).first())[0])
-        }
+        PlayListSort.Title -> sortedByPrecomputed { (it.title ?: defaultTitle).pinyinSortKey() }
+        PlayListSort.Artist -> sortedByPrecomputed { it.artistSortKey }
         PlayListSort.RecentlyAdded -> sortedByPrecomputed { it.modifiedDate ?: 0L }
     }
     return if (descending) sorted.reversed() else sorted

@@ -33,16 +33,13 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     .replace(DUPLICATE_TIMESTAMP_REGEX, "$1")
             val currentLinePairs = mutableListOf<Pair<Float, String>>()
             while (remainingLine.isNotEmpty()) {
-                val timeIndex = remainingLine.indexOf("[")
+                val timeIndex = remainingLine.indexOf('[')
                 if (timeIndex == -1) break
-                val timeAfter = remainingLine.indexOf("]")
+                // Search after the "[": a stray "]" earlier in the line would give an
+                // inverted range and throw.
+                val timeAfter = remainingLine.indexOf(']', timeIndex + 1)
                 if (timeAfter == -1) break
-                val timeText = remainingLine.substring(timeIndex + 1, timeAfter)
-                val timeParts = timeText.split(":")
-                if (timeParts.size != 2) break
-                val minutes = timeParts[0].toIntOrNull() ?: break
-                val seconds = timeParts[1].toFloatOrNull() ?: break
-                val time = (minutes * 60 + seconds) * 1000
+                val time = parseTimestampMs(remainingLine.substring(timeIndex + 1, timeAfter)) ?: break
 
                 if (remainingLine.substring(timeAfter + 1, remainingLine.length)
                         .isBlank() && remainingLine.substring(0, timeIndex).isBlank()
@@ -50,21 +47,13 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     // 检查下一行的时间差
                     if (index + 1 < lrcLines.size) {
                         val nextLine = lrcLines[index + 1]
-                        val nextTimeIndex = nextLine.indexOf("[")
-                        val nextTimeAfter = nextLine.indexOf("]")
-                        if (nextTimeIndex != -1 && nextTimeAfter != -1) {
-                            val nextTimeText = nextLine.substring(nextTimeIndex + 1, nextTimeAfter)
-                            val nextTimeParts = nextTimeText.split(":")
-                            if (nextTimeParts.size == 2) {
-                                val nextMinutes = nextTimeParts[0].toIntOrNull()
-                                val nextSeconds = nextTimeParts[1].toFloatOrNull()
-                                if (nextMinutes != null && nextSeconds != null) {
-                                    val nextTime = (nextMinutes * 60 + nextSeconds) * 1000
-                                    if (nextTime - time <= 4200) {
-                                        // 忽略当前行的处理，进行下一行的处理
-                                        break
-                                    }
-                                }
+                        val nextTimeIndex = nextLine.indexOf('[')
+                        val nextTimeAfter = if (nextTimeIndex == -1) -1 else nextLine.indexOf(']', nextTimeIndex + 1)
+                        if (nextTimeAfter != -1) {
+                            val nextTime = parseTimestampMs(nextLine.substring(nextTimeIndex + 1, nextTimeAfter))
+                            if (nextTime != null && nextTime - time <= 4200) {
+                                // 忽略当前行的处理，进行下一行的处理
+                                break
                             }
                         }
                     } else {
@@ -73,10 +62,16 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     }
                 }
 
-                val nextTimeIndex = remainingLine.substring(timeAfter + 1).indexOf("[")
+                val trailingText = remainingLine.substring(timeAfter + 1)
+                val nextTimeIndex = trailingText.indexOf('[')
 
-                // 逐行起始或逐字末尾
-                var lyric = remainingLine.substring(0, timeIndex)
+                // 逐行起始或逐字末尾: when a line has a single timestamp followed by lyrics, any
+                // text before "[" (such as a stray "]") is prefix junk, not an end-timed syllable.
+                var lyric = if (currentLinePairs.isEmpty() && nextTimeIndex == -1 && trailingText.isNotBlank()) {
+                    ""
+                } else {
+                    remainingLine.substring(0, timeIndex)
+                }
 
                 if (lyric.isEmpty()) {
                     // 句子起始
@@ -91,7 +86,7 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                     }
                 }
 
-                remainingLine = remainingLine.substring(timeAfter + 1)
+                remainingLine = trailingText
                 if (nextTimeIndex == -1) {
                     if (lyric == "") {
                         currentLinePairs.add(
@@ -118,6 +113,18 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         }
         val processedEntries = processOtherSide(timeLyricPairs)
         return processedEntries.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * "mm:ss.xx" to milliseconds, or null for anything else. Rejects negative components
+     * and non-finite / overflowing results so malformed tags can't poison the lyric timeline.
+     */
+    private fun parseTimestampMs(timeText: String): Float? {
+        val timeParts = timeText.split(":")
+        if (timeParts.size != 2) return null
+        val minutes = timeParts[0].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val seconds = timeParts[1].toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return null
+        return ((minutes * 60.0 + seconds) * 1000.0).toFloat().takeIf { it.isFinite() }
     }
 
     private fun processOtherSide(lrcEntries: List<List<Pair<Float, String>>>): List<List<Pair<Float, String>>> {

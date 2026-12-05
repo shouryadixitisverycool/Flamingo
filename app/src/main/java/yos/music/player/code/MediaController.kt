@@ -1393,16 +1393,19 @@ class YosPlaybackService : MediaSessionService() {
                         path = player.currentMediaItem?.uri
                         mediaId = player.currentMediaItem?.mediaId
 
-                        for (i in tracks.groups) {
+                        outer@ for (i in tracks.groups) {
+                            if (i.type != C.TRACK_TYPE_AUDIO) continue
                             for (j in 0 until i.length) {
                                 if (!i.isTrackSelected(j)) continue
                                 val trackFormat = i.getTrackFormat(j)
-                                samplingRate = trackFormat.sampleRate
-                                bitrate = trackFormat.bitrate / 1000
+                                // Format.NO_VALUE (-1) when the container doesn't say; 0
+                                // sends the lookup below to the file itself.
+                                samplingRate = AudioMetadataUtils.knownQualityValue(trackFormat.sampleRate)
+                                bitrate = AudioMetadataUtils.bitrateKbps(trackFormat.bitrate)
                                 haveJOC =
                                     trackFormat.sampleMimeType?.contains("-joc", ignoreCase = true)
                                         ?: false
-                                break
+                                break@outer
                             }
                         }
                     } catch (throwable: Throwable) {
