@@ -9,8 +9,7 @@
     <string name="page_library_songs">Songs</string>
     <string name="page_settings_title">Settings</string>
     <string name="page_library_title">Library</string>
-    <string name="home_recommend_title">Try These</string>
-    <string name="home_recommend_subtitle">From Your Library</string>
+    <string name="home_your_mix_title">Your Mix</string>
     <string name="home_recently_played_title">Recently Played</string>
     <string name="playlist_unavailable_title">Unable to Display Playlist</string>
     <string name="tip_scanning">Pulling songs from the library…</string>
@@ -294,4 +293,5 @@
     <string name="album_unpin_toast">Unpinned “%1$s”</string>
     <string name="page_library_pinned_albums">Pinned</string>
     <string name="page_library_recently_added">Recently Added</string>
+    <string name="now_playing_audio_output">Audio output</string>
 </resources>
