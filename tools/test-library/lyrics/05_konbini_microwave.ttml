@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="zh-Hant">
+  <head>
+    <metadata>
+      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+        <translations>
+          <translation type="subtitle" xml:lang="en-US">
+            <text for="L1">The clerk asked if I wanted it heated up</text>
+            <text for="L2">I said yes, though what I needed was warmth</text>
+            <text for="L3">The rotating pasta, like my stagnant youth</text>
+            <text for="L4">The display counts down from ninety to zero</text>
+            <text for="L5">"Beep, beep, beep"</text>
+            <text for="L6">The sauce on the outside is molten, the center is still ice</text>
+          </translation>
+        </translations>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body dur="00:40.000">
+    <div>
+      <p begin="00:02.500" end="00:07.500" itunes:key="L1">
+        <span begin="00:02.500" end="00:03.700">店員</span><span begin="00:03.700" end="00:04.800">問我</span><span begin="00:04.800" end="00:06.100">需不需要</span><span begin="00:06.100" end="00:07.500">加熱</span>
+      </p>
+      <p begin="00:08.400" end="00:14.200" itunes:key="L2">
+        <span begin="00:08.400" end="00:09.900">我說好，</span><span begin="00:09.900" end="00:11.100">其實</span><span begin="00:11.100" end="00:12.600">我需要的是</span><span begin="00:12.600" end="00:14.200">溫暖</span>
+      </p>
+      <p begin="00:15.200" end="00:21.000" itunes:key="L3">
+        <span begin="00:15.200" end="00:16.600">旋轉的</span><span begin="00:16.600" end="00:18.200">義大利麵，</span><span begin="00:18.200" end="00:19.600">像我停滯的</span><span begin="00:19.600" end="00:21.000">青春</span>
+      </p>
+      <p begin="00:22.000" end="00:27.400" itunes:key="L4">
+        <span begin="00:22.000" end="00:23.400">螢幕</span><span begin="00:23.400" end="00:24.800">從九十</span><span begin="00:24.800" end="00:26.100">倒數</span><span begin="00:26.100" end="00:27.400">到零</span>
+      </p>
+      <p begin="00:28.400" end="00:31.200" itunes:key="L5">
+        <span begin="00:28.400" end="00:29.300">「逼、</span><span begin="00:29.300" end="00:30.200">逼、</span><span begin="00:30.200" end="00:31.200">逼」</span>
+      </p>
+      <p begin="00:32.200" end="00:38.400" itunes:key="L6">
+        <span begin="00:32.200" end="00:33.700">外面的醬</span><span begin="00:33.700" end="00:35.300">燙到融化，</span><span begin="00:35.300" end="00:36.800">裡面還是</span><span begin="00:36.800" end="00:38.400">冰的</span>
+      </p>
+    </div>
+  </body>
+</tt>

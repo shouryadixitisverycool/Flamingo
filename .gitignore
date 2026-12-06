@@ -17,3 +17,6 @@ local.properties
 /app/release/
 /app/signing/
 /.idea/misc.xml
+/tools/test-library/out/
+__pycache__/
+*.pyc

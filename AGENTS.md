@@ -23,7 +23,15 @@ gh pr create --body-file body.md \
   --attach ./before-large.png --attach ./after-large.png
 ```
 
-The repo is public and the app shows whatever music is on the device: song titles, artists, album art, playlist names. Take screenshots with a test library of royalty-free or self-made tracks, not someone's personal collection.
+The repo is public and the app shows whatever music is on the device: song titles, artists, album art, playlist names. Take screenshots with the built-in self-made test library instead of a personal collection:
+
+```sh
+./tools/test-library/seed-device.sh
+# When both a phone and a tablet are connected:
+./tools/test-library/seed-device.sh -s <adb-serial>
+```
+
+See `tools/test-library/README.md` for what each track covers (TTML/LRC lyrics, duets, translations, Lossless/Hi-Res badges, bright/dark covers, CJK titles, and missing artwork).
 
 ## Cloud machines for KVM and GPU tests
 

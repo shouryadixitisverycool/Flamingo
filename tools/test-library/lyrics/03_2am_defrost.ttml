@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="ja">
+  <head>
+    <metadata>
+      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+        <translations>
+          <translation type="subtitle" xml:lang="en-US">
+            <text for="L1">Moonlight illuminates the tragedy in the sink</text>
+            <text for="L2">Mother's footsteps echo in the entryway</text>
+            <text for="L3">Still frozen solid, just like that chicken breast</text>
+            <text for="L4">Submerged in lukewarm tap water, our broken promise</text>
+            <text for="L5">The microwave "Defrost" button only cooks the edges</text>
+            <text for="L6">Goodbye, tonight's curry</text>
+          </translation>
+        </translations>
+        <transliterations>
+          <transliteration xml:lang="ja-Latn">
+            <text for="L1">Tsukiakari ga terasu, shinku no higeki</text>
+            <text for="L2">Haha no ashioto ga, genkan ni hibiku</text>
+            <text for="L3">Mada kootte iru, sono muneniku no you ni</text>
+            <text for="L4">Nurumayu ni shizumeta, bokura no yakusoku</text>
+            <text for="L5">Denshi renji no "kaitou" wa, hashikko dake yakeru</text>
+            <text for="L6">Sayonara, konya no karee</text>
+          </transliteration>
+        </transliterations>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body dur="00:42.000">
+    <div>
+      <p begin="00:02.500" end="00:07.800" itunes:key="L1">
+        <span begin="00:02.500" end="00:03.900">月明かりが</span><span begin="00:03.900" end="00:05.100">照らす、</span><span begin="00:05.100" end="00:06.400">シンクの</span><span begin="00:06.400" end="00:07.800">悲劇</span>
+      </p>
+      <p begin="00:08.600" end="00:13.800" itunes:key="L2">
+        <span begin="00:08.600" end="00:09.600">母の</span><span begin="00:09.600" end="00:11.100">足音が、</span><span begin="00:11.100" end="00:12.400">玄関に</span><span begin="00:12.400" end="00:13.800">響く</span>
+      </p>
+      <p begin="00:14.800" end="00:20.400" itunes:key="L3">
+        <span begin="00:14.800" end="00:16.700">まだ凍っている、</span><span begin="00:16.700" end="00:17.500">その</span><span begin="00:17.500" end="00:19.000">胸肉の</span><span begin="00:19.000" end="00:20.400">ように</span>
+      </p>
+      <p begin="00:21.200" end="00:26.800" itunes:key="L4">
+        <span begin="00:21.200" end="00:22.700">ぬるま湯に</span><span begin="00:22.700" end="00:24.100">沈めた、</span><span begin="00:24.100" end="00:25.400">僕らの</span><span begin="00:25.400" end="00:26.800">約束</span>
+      </p>
+      <p begin="00:27.800" end="00:34.200" itunes:key="L5">
+        <span begin="00:27.800" end="00:29.600">電子レンジの</span><span begin="00:29.600" end="00:31.200">「解凍」は、</span><span begin="00:31.200" end="00:32.700">端っこだけ</span><span begin="00:32.700" end="00:34.200">焼ける</span>
+      </p>
+      <p begin="00:35.200" end="00:40.200" itunes:key="L6">
+        <span begin="00:35.200" end="00:37.000">さよなら、</span><span begin="00:37.000" end="00:38.600">今夜の</span><span begin="00:38.600" end="00:40.200">カレー</span>
+      </p>
+    </div>
+  </body>
+</tt>
