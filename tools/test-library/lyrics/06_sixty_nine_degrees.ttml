@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="en">
+  <body dur="00:40.000">
+    <div>
+      <p begin="00:02.200" end="00:07.400" itunes:key="L1">
+        <span begin="00:02.200" end="00:02.850">Girl,</span> <span begin="00:02.850" end="00:03.250">I</span> <span begin="00:03.250" end="00:03.750">heard</span> <span begin="00:03.750" end="00:04.100">the</span> <span begin="00:04.100" end="00:04.800">hallway</span> <span begin="00:04.800" end="00:05.600">floorboard</span> <span begin="00:05.600" end="00:06.200">creak</span> <span begin="00:06.200" end="00:06.600">at</span> <span begin="00:06.600" end="00:07.400">midnight</span>
+      </p>
+      <p begin="00:08.200" end="00:13.600" itunes:key="L2">
+        <span begin="00:08.200" end="00:08.600">I</span> <span begin="00:08.600" end="00:09.100">saw</span> <span begin="00:09.100" end="00:09.550">that</span> <span begin="00:09.550" end="00:10.100">little</span> <span begin="00:10.100" end="00:10.650">blue</span> <span begin="00:10.650" end="00:11.400">backlight</span> <span begin="00:11.400" end="00:12.000">glow</span> <span begin="00:12.000" end="00:12.600">against</span> <span begin="00:12.600" end="00:13.000">your</span> <span begin="00:13.000" end="00:13.600">face</span>
+      </p>
+      <p begin="00:14.400" end="00:19.800" itunes:key="L3">
+        <span begin="00:14.400" end="00:14.850">You</span> <span begin="00:14.850" end="00:15.400">thought</span> <span begin="00:15.400" end="00:15.700">I</span> <span begin="00:15.700" end="00:16.100">was</span> <span begin="00:16.100" end="00:16.950">asleep,</span> <span begin="00:17.200" end="00:17.550">you</span> <span begin="00:17.550" end="00:18.000">turned</span> <span begin="00:18.000" end="00:18.300">it</span> <span begin="00:18.300" end="00:18.650">up</span> <span begin="00:18.650" end="00:18.950">to</span> <span begin="00:18.950" end="00:19.800">seventy-four</span>
+      </p>
+      <p begin="00:20.600" end="00:26.000" itunes:key="L4">
+        <span begin="00:20.600" end="00:21.100">Now</span> <span begin="00:21.100" end="00:21.550">I'm</span> <span begin="00:21.550" end="00:22.250">sweating</span> <span begin="00:22.250" end="00:22.650">like</span> <span begin="00:22.650" end="00:22.900">a</span> <span begin="00:22.900" end="00:23.700">rotisserie</span> <span begin="00:23.700" end="00:24.400">chicken</span> <span begin="00:24.400" end="00:24.750">in</span> <span begin="00:24.750" end="00:25.300">linen</span> <span begin="00:25.300" end="00:26.000">sheets</span>
+      </p>
+      <p begin="00:26.800" end="00:32.400" itunes:key="L5">
+        <span begin="00:26.800" end="00:27.200">Put</span> <span begin="00:27.200" end="00:27.550">on</span> <span begin="00:27.550" end="00:27.800">a</span> <span begin="00:27.800" end="00:28.600">cardigan,</span> <span begin="00:28.600" end="00:29.250">baby,</span> <span begin="00:29.400" end="00:29.850">we're</span> <span begin="00:29.850" end="00:30.250">not</span> <span begin="00:30.250" end="00:30.800">paying</span> <span begin="00:30.800" end="00:31.100">to</span> <span begin="00:31.100" end="00:31.450">heat</span> <span begin="00:31.450" end="00:31.700">the</span> <span begin="00:31.700" end="00:32.050">whole</span> <span begin="00:32.050" end="00:32.400">zip code</span>
+      </p>
+      <p begin="00:33.200" end="00:38.800" itunes:key="L6">
+        <span begin="00:33.200" end="00:33.650">I'm</span> <span begin="00:33.650" end="00:34.250">setting</span> <span begin="00:34.250" end="00:34.550">it</span> <span begin="00:34.550" end="00:35.000">back</span> <span begin="00:35.000" end="00:35.300">to</span> <span begin="00:35.300" end="00:36.250">sixty-eight...</span> <span begin="00:36.600" end="00:36.950">and</span> <span begin="00:36.950" end="00:37.300">I'm</span> <span begin="00:37.300" end="00:37.900">locking</span> <span begin="00:37.900" end="00:38.200">the</span> <span begin="00:38.200" end="00:38.800">Nest app</span>
+      </p>
+    </div>
+  </body>
+</tt>

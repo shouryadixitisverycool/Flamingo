@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="en">
+  <head>
+    <metadata>
+      <ttm:agent type="person" xml:id="v1">
+        <ttm:name type="full">Julian Vance</ttm:name>
+      </ttm:agent>
+      <ttm:agent type="person" xml:id="v2">
+        <ttm:name type="full">Recalculating</ttm:name>
+      </ttm:agent>
+    </metadata>
+  </head>
+  <body dur="00:42.000">
+    <div>
+      <p begin="00:02.000" end="00:06.200" ttm:agent="v1" itunes:key="L1">
+        <span begin="00:02.000" end="00:02.450">I</span> <span begin="00:02.450" end="00:02.950">know</span> <span begin="00:02.950" end="00:03.250">a</span> <span begin="00:03.250" end="00:03.750">back</span> <span begin="00:03.750" end="00:04.250">road</span> <span begin="00:04.250" end="00:04.700">through</span> <span begin="00:04.700" end="00:05.000">the</span> <span begin="00:05.000" end="00:05.650">industrial</span> <span begin="00:05.650" end="00:06.200">park</span>
+      </p>
+      <p begin="00:06.800" end="00:11.000" ttm:agent="v2" itunes:key="L2">
+        <span begin="00:06.800" end="00:07.150">In</span> <span begin="00:07.150" end="00:07.600">four</span> <span begin="00:07.600" end="00:08.150">hundred</span> <span begin="00:08.150" end="00:08.700">feet,</span> <span begin="00:08.700" end="00:09.100">you</span> <span begin="00:09.100" end="00:09.500">have</span> <span begin="00:09.500" end="00:10.100">ruined</span> <span begin="00:10.100" end="00:10.450">my</span> <span begin="00:10.450" end="00:11.000">evening</span>
+      </p>
+      <p begin="00:11.600" end="00:15.800" ttm:agent="v1" itunes:key="L3">
+        <span begin="00:11.600" end="00:12.000">Just</span> <span begin="00:12.000" end="00:12.450">trust</span> <span begin="00:12.450" end="00:12.900">me,</span> <span begin="00:12.900" end="00:13.400">babe,</span> <span begin="00:13.400" end="00:13.700">it</span> <span begin="00:13.700" end="00:14.200">shaves</span> <span begin="00:14.200" end="00:14.550">off</span> <span begin="00:14.550" end="00:14.950">three</span> <span begin="00:14.950" end="00:15.350">whole</span> <span begin="00:15.350" end="00:15.800">minutes</span>
+      </p>
+      <p begin="00:16.400" end="00:20.400" ttm:agent="v2" itunes:key="L4">
+        <span begin="00:16.400" end="00:18.000">Recalculating...</span> <span begin="00:18.200" end="00:18.650">(it</span> <span begin="00:18.650" end="00:19.400">added</span> <span begin="00:19.400" end="00:20.400">eleven)</span>
+      </p>
+      <p begin="00:21.000" end="00:25.200" ttm:agent="v1" itunes:key="L5">
+        <span begin="00:21.000" end="00:21.450">Don't</span> <span begin="00:21.450" end="00:21.850">use</span> <span begin="00:21.850" end="00:22.250">that</span> <span begin="00:22.250" end="00:22.700">tone</span> <span begin="00:22.700" end="00:23.050">with</span> <span begin="00:23.050" end="00:23.500">me,</span> <span begin="00:23.500" end="00:23.800">I</span> <span begin="00:23.800" end="00:24.150">see</span> <span begin="00:24.150" end="00:24.400">a</span> <span begin="00:24.400" end="00:24.800">green</span> <span begin="00:24.800" end="00:25.200">light</span>
+      </p>
+      <p begin="00:25.600" end="00:29.800" ttm:agent="v2" itunes:key="L6">
+        <span begin="00:25.600" end="00:26.300">Proceed</span> <span begin="00:26.300" end="00:26.600">to</span> <span begin="00:26.600" end="00:26.900">the</span> <span begin="00:26.900" end="00:27.500">route.</span> <span begin="00:27.800" end="00:28.500">Proceed</span> <span begin="00:28.500" end="00:28.800">to</span> <span begin="00:28.800" end="00:29.100">the</span> <span begin="00:29.100" end="00:29.800">route.</span>
+      </p>
+      <p begin="00:30.000" end="00:34.200" ttm:agent="v1" itunes:key="L7">
+        <span begin="00:30.000" end="00:30.450">You</span> <span begin="00:30.450" end="00:30.950">never</span> <span begin="00:30.950" end="00:31.650">believed</span> <span begin="00:31.650" end="00:32.000">in</span> <span begin="00:32.000" end="00:32.350">my</span> <span begin="00:32.350" end="00:32.900">sense</span> <span begin="00:32.900" end="00:33.250">of</span> <span begin="00:33.250" end="00:34.200">direction</span>
+      </p>
+      <p begin="00:31.800" end="00:35.200" ttm:agent="v2" itunes:key="L8">
+        <span begin="00:31.800" end="00:32.250">Make</span> <span begin="00:32.250" end="00:32.550">a</span> <span begin="00:32.550" end="00:33.100">legal</span> <span begin="00:33.100" end="00:33.800">U-turn</span> <span begin="00:33.800" end="00:34.350">when</span> <span begin="00:34.350" end="00:35.200">possible</span>
+      </p>
+      <p begin="00:35.800" end="00:40.400" ttm:agent="v2" itunes:key="L9">
+        <span begin="00:35.800" end="00:36.250">You</span> <span begin="00:36.250" end="00:36.700">have</span> <span begin="00:36.700" end="00:37.500">arrived.</span> <span begin="00:37.900" end="00:38.250">(At</span> <span begin="00:38.250" end="00:38.500">a</span> <span begin="00:38.500" end="00:39.200">dead-end</span> <span begin="00:39.200" end="00:39.800">Mattress</span> <span begin="00:39.800" end="00:40.400">Firm.)</span>
+      </p>
+    </div>
+  </body>
+</tt>
