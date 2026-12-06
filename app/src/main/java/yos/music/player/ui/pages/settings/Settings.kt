@@ -127,7 +127,42 @@ fun Settings(navController: NavController) =
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_audio))
                         RoundColumn {
-                            LabelItem(title = stringResource(id = R.string.settings_audio_exoplayer)) {
+                            SelectItem(
+                                title = stringResource(id = R.string.settings_audio_output_mode_title),
+                                items = listOf(
+                                    stringResource(id = R.string.settings_audio_output_mode_normal),
+                                    stringResource(id = R.string.settings_audio_output_mode_bit_perfect_native),
+                                    stringResource(id = R.string.settings_audio_output_mode_bit_perfect_usb)
+                                ),
+                                value = when (SettingsLibrary.AudioOutputMode) {
+                                    2 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_native)
+                                    3 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_usb)
+                                    else -> stringResource(id = R.string.settings_audio_output_mode_normal)
+                                },
+                                onValueChange = { label ->
+                                    SettingsLibrary.AudioOutputMode = when (label) {
+                                        context.getString(R.string.settings_audio_output_mode_bit_perfect_native) -> 2
+                                        context.getString(R.string.settings_audio_output_mode_bit_perfect_usb) -> 3
+                                        else -> 1
+                                    }
+                                }
+                            )
+                            Divider()
+
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_audio_output_mode),
+                                // desc = stringResource(id = R.string.settings_audio_output_mode_desc),
+                                enabled = true,
+                                onClick = {
+                                    SettingsLibrary.AudioOutputMode = when (SettingsLibrary.AudioOutputMode) {
+                                        1 -> stringResource(id = R.string.settings_audio_output_mode_normal
+                                        2 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_native
+                                        3 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_usb)
+                                    }
+                                },
+                                checkedLambda = { SettingsLibrary.AudioOutputMode }
+                            )
+                        }
                                 navController.toUI(UI.Settings.ExoplayerSetting)
                             }
                             Divider()

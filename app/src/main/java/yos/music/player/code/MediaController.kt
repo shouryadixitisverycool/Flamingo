@@ -1028,6 +1028,8 @@ class YosPlaybackService : MediaSessionService() {
     private val shuffleMode = "shuffle_mode"
     private val repeatMode = "repeat_mode"
 
+    private var audioOutputMode: Int = 1
+
     @OptIn(UnstableApi::class)
     private fun setCustomButtons(player: ForwardingPlayer) {
         if (SettingsLibrary.NotificationEnableIcon) {
@@ -1128,6 +1130,50 @@ class YosPlaybackService : MediaSessionService() {
             }
         }
         yos.music.player.code.MediaController.saveQueueState()
+    }
+
+    /**
+     * Applies the configured audio output mode.
+     *
+     * @param mode 1=Normal, 2=Bit-Perfect Native (API 34+), 3=Bit-Perfect Direct USB
+     */
+    private fun applyAudioOutputMode(mode: Int) {
+        val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager == null) {
+            return
+        }
+
+        when (mode) {
+            1 -> break
+            2 -> {
+                // Try to request BIT PERFECT mixer attribute.
+                val currentAttributes = if (audioManager.getSupportedMixerAttributes() != null) {
+                    AudioAttributes.Builder()
+                        .setMixerBehavior(AudioManager.MIXER_BEHAVIOR_BIT_PERFECT)
+                        .build()
+                } else {
+                    AudioAttributes.Builder().build()
+                }
+                // On API 34+, getSupportedMixerAttributes returns an array; pick first element.
+                // For simplicity, set preferred mixer attributes to BIT PERFECT if supported.
+                if (currentAttributes.get(AudioManager.MIXER_BEHAVIOR_BIT_PERFECT) == AudioAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
+                    // Already requested; nothing more needed.
+                } else {
+                    val defaultAttrs = AudioAttributes.Builder()
+                        .setMixerBehavior(AudioManager.MIXER_BEHAVIOR_DEFAULT)
+                        .build()
+                    currentAttributes = defaultAttrs
+                }
+                println("Applying audio output mode $mode")
+            }
+            3 -> {
+                // Direct USB path – requires C++ JNI driver; not implemented locally.
+                println("Direct USB mode not implemented in local build.")
+            }
+            else -> {
+                // Unknown/legacy – keep default.
+            }
+        }
     }
 
     private fun prefetchArtwork(artwork: Any?) {

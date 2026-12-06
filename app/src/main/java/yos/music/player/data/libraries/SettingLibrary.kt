@@ -8,6 +8,16 @@ import yos.music.player.data.SettingsSaver
 @Stable
 object SettingsLibrary {
 
+    /**
+     * Audio Output Mode (1: Normal, 2: Bit-Perfect Native, 3: Bit-Perfect Direct USB)
+     */
+    @Stable
+    var AudioOutputMode by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_audio_output_mode",
+        initialValue = 1
+    )
+
     @Stable
     private var followedArtistsSaver by mutableDataSaverListStateOf(
         dataSaverInterface = SettingsSaver,

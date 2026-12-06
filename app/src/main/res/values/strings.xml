@@ -59,6 +59,11 @@
     <string name="settings_audio_crossfade_seconds">%d s</string>
     <string name="settings_audio_crossfade_album_gapless">Keep albums gapless</string>
     <string name="settings_audio_crossfade_desc">Crossfade blends the end of a song into the start of the next. With Keep albums gapless on, the next track of the same album follows without a crossfade.</string>
+    <string name="settings_audio_output_mode_title">Audio Output Mode</string>
+    <string name="settings_audio_output_mode_normal">Normal</string>
+    <string name="settings_audio_output_mode_bit_perfect_native">Bit-Perfect Native (API 34+)</string>
+    <string name="settings_audio_output_mode_bit_perfect_usb">Bit-Perfect Direct USB (C++ UAC1/2)</string>
+
     <string name="tip_no_lyrics">Lyrics not ready</string>
     <string name="settings_others_statusbarlyric_basic_switch">Master Switch</string>
     <string name="settings_others_statusbarlyric_basic">Basic</string>
