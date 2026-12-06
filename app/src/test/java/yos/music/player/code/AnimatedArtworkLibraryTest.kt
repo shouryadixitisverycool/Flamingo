@@ -195,6 +195,28 @@ class AnimatedArtworkLibraryTest
     }
 
     @Test
+    fun pickBestStreamUrl_excludesHevc10BitWhenOnlyMain8BitSupported()
+    {
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:CODECS="hvc1.2.20000000.L123.B0",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1500000
+            hvc10-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="avc1.64001f",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=2100000
+            avc-720.m3u8
+        """.trimIndent()
+
+        val streamUrl = AnimatedArtworkLibrary.pickBestStreamUrl(
+            masterPlaylist,
+            "https://example.com/artwork/master.m3u8",
+            quality = AnimatedArtworkQuality.MEDIUM,
+            preferHevc = true,
+            preferHevc10Bit = false
+        )
+
+        assertEquals("https://example.com/artwork/avc-720.m3u8", streamUrl)
+    }
+
+    @Test
     fun evictCacheToLimit_keepsNewestFilesWhenMultipleFit()
     {
         val cacheDir = temporaryFolder.newFolder("animated_artwork_lru")

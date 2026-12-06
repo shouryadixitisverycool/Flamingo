@@ -85,6 +85,7 @@ object AnimatedArtworkLibrary
     private val bandwidthRegex = Regex("(?:^|[,:\\s])BANDWIDTH=(\\d+)")
     private val averageBandwidthRegex = Regex("(?:^|[,:\\s])AVERAGE-BANDWIDTH=(\\d+)")
     private val codecsRegex = Regex("CODECS=\"([^\"]+)\"")
+    private val hevcNonMainProfileRegex = Regex("(?:hvc1|hev1)\\.(?!1(?:\\.|\\b))\\d+", RegexOption.IGNORE_CASE)
     private val videoRangeRegex = Regex("(?:^|[,:\\s])VIDEO-RANGE=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
     private val invalidFileNameCharacters = Regex("[\\\\/:*?\"<>|]")
     // Marks stay: Devanagari, Thai, Arabic and Hebrew write vowels as combining marks, so
@@ -101,9 +102,18 @@ object AnimatedArtworkLibrary
     private var urlCacheLoaded = false
     private val urlCache = LinkedHashMap<String, CachedStreamEntry>()
 
-    private fun deviceSupportsHevc(maxDimension: Int): Boolean
+    private fun deviceSupportsHevc(maxDimension: Int, main10: Boolean = false): Boolean
     {
-        return hevcDimensionSupportCache.getOrPut(maxDimension) {
+        val cacheKey = if (main10) -maxDimension else maxDimension
+        return hevcDimensionSupportCache.getOrPut(cacheKey) {
+            val requiredProfile = if (main10)
+            {
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+            }
+            else
+            {
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+            }
             runCatching {
                 MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
                     if (info.isEncoder) {return@any false}
@@ -112,11 +122,16 @@ object AnimatedArtworkLibrary
                     } ?: return@any false
                     val capabilities = info.getCapabilitiesForType(hevcType)
                     val supportsSize = capabilities.videoCapabilities?.isSizeSupported(maxDimension, maxDimension) == true
-                    val supportsMainProfile = capabilities.profileLevels.isEmpty() ||
-                        capabilities.profileLevels.any {
-                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
-                        }
-                    supportsSize && supportsMainProfile
+                    val supportsProfile = if (main10)
+                    {
+                        capabilities.profileLevels.any { it.profile == requiredProfile }
+                    }
+                    else
+                    {
+                        capabilities.profileLevels.isEmpty() ||
+                            capabilities.profileLevels.any { it.profile == requiredProfile }
+                    }
+                    supportsSize && supportsProfile
                 }
             }.getOrDefault(false)
         }
@@ -126,6 +141,7 @@ object AnimatedArtworkLibrary
         val url: String,
         val isAvc: Boolean,
         val isHevc: Boolean,
+        val isHevc10Bit: Boolean,
         val isHdr: Boolean,
         val maxDimension: Int,
         val pixelCount: Int,
@@ -734,9 +750,17 @@ object AnimatedArtworkLibrary
             val masterPlaylistText = readUrlText(hlsUrl)
             // MediaMuxer added MP4 HEVC muxing in Android 7.0 (API 24); stream-only mode plays HLS directly.
             val canUseHevc = allowHevc &&
-                deviceSupportsHevc(quality.maxDimension) &&
+                deviceSupportsHevc(quality.maxDimension, main10 = false) &&
                 (!resolveMp4 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-            val selectedVariant = pickBestStreamVariant(masterPlaylistText, hlsUrl, quality, preferHevc = canUseHevc)
+            val canUseHevc10Bit = canUseHevc &&
+                deviceSupportsHevc(quality.maxDimension, main10 = true)
+            val selectedVariant = pickBestStreamVariant(
+                masterPlaylistText,
+                hlsUrl,
+                quality,
+                preferHevc = canUseHevc,
+                preferHevc10Bit = canUseHevc10Bit
+            )
 
             if (selectedVariant == null)
             {
@@ -767,17 +791,19 @@ object AnimatedArtworkLibrary
         masterPlaylistText: String,
         masterPlaylistUrl: String,
         quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM,
-        preferHevc: Boolean = deviceSupportsHevc(quality.maxDimension)
+        preferHevc: Boolean = deviceSupportsHevc(quality.maxDimension, main10 = false),
+        preferHevc10Bit: Boolean = preferHevc
     ): String?
     {
-        return pickBestStreamVariant(masterPlaylistText, masterPlaylistUrl, quality, preferHevc)?.url
+        return pickBestStreamVariant(masterPlaylistText, masterPlaylistUrl, quality, preferHevc, preferHevc10Bit)?.url
     }
 
     private fun pickBestStreamVariant(
         masterPlaylistText: String,
         masterPlaylistUrl: String,
         quality: AnimatedArtworkQuality,
-        preferHevc: Boolean
+        preferHevc: Boolean,
+        preferHevc10Bit: Boolean = preferHevc
     ): StreamVariant?
     {
         val playlistLines = masterPlaylistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -803,12 +829,14 @@ object AnimatedArtworkLibrary
                 codecs.contains("dvh1", ignoreCase = true) ||
                 codecs.contains("dvhe", ignoreCase = true)
             val isHevc = codecs.contains("hvc1", ignoreCase = true) || codecs.contains("hev1", ignoreCase = true)
+            val isHevc10Bit = isHevc && hevcNonMainProfileRegex.containsMatchIn(codecs)
             val isAvc = codecs.contains("avc1", ignoreCase = true)
 
             streamVariants += StreamVariant(
                 url = absoluteUrl(masterPlaylistUrl, streamPath),
                 isAvc = isAvc,
                 isHevc = isHevc,
+                isHevc10Bit = isHevc10Bit,
                 isHdr = isHdr,
                 maxDimension = maxDimension,
                 pixelCount = pixelCount,
@@ -821,7 +849,14 @@ object AnimatedArtworkLibrary
         val sdrVariants = streamVariants.filterNot { it.isHdr }
         if (sdrVariants.isEmpty()) {return null}
 
-        val compatibleVariants = if (preferHevc) sdrVariants else sdrVariants.filterNot { it.isHevc }
+        val compatibleVariants = sdrVariants.filter { variant ->
+            when
+            {
+                variant.isHevc10Bit -> preferHevc && preferHevc10Bit
+                variant.isHevc -> preferHevc
+                else -> true
+            }
+        }
         if (compatibleVariants.isEmpty()) {return null}
 
         val withinCap = compatibleVariants.filter { it.maxDimension in 1..quality.maxDimension }
