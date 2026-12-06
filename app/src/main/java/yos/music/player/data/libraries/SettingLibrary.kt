@@ -150,6 +150,20 @@ object SettingsLibrary {
         initialValue = false
     )
 
+    @Stable
+    var AnimatedAlbumCoverQuality by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_animated_album_cover_quality",
+        initialValue = "medium"
+    )
+
+    @Stable
+    var AnimatedAlbumCoverCacheLimitMb by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_animated_album_cover_cache_limit_mb",
+        initialValue = 150
+    )
+
     fun isAnimatedAlbumCoverBlacklisted(albumName: String): Boolean
     {
         val normalizedAlbumName = albumName.trim()
@@ -177,6 +191,17 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_lyric_font_weight",
         initialValue = "ExtraBold"
+    )
+
+    /**
+     * Display name of the font file picked for lyrics, or "" for the system font.
+     * The file itself lives in [yos.music.player.ui.theme.LyricFonts].
+     */
+    @Stable
+    var LyricFontName by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_lyric_font_name",
+        initialValue = ""
     )
 
     /**

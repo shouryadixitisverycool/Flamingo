@@ -1,6 +1,6 @@
 # Animated album covers
 
-Flamingo can play a short looping video in place of an album's cover on the Now Playing screen. The videos come from your own files. If you turn on **Use API**, Flamingo also downloads square covers it can't find locally.
+Flamingo can play a short looping video in place of an album's cover on the Now Playing screen. The videos come from your own files. If you turn on **Use API**, Flamingo also fetches square covers it can't find locally, at the quality and cache limit you choose (set the cache limit to 0 for stream-only playback).
 
 ## Turn it on
 

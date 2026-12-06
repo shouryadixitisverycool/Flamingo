@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.github.promeg.pinyinhelper.Pinyin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,6 +69,7 @@ import yos.music.player.data.libraries.defaultArtists
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.libraries.lazyListKey
+import yos.music.player.data.libraries.pinyinSortKey
 import yos.music.player.data.libraries.toMultipleArtists
 import yos.music.player.data.objects.LibraryObject
 import yos.music.player.ui.UI
@@ -733,9 +733,7 @@ private fun List<YosMediaItem>.sortForAlbum(
         }
 
         AlbumSortOption.Title -> {
-            sortedBy {
-                Pinyin.toPinyin((it.title ?: defaultTitle).first())
-            }
+            sortedBy { (it.title ?: defaultTitle).pinyinSortKey() }
         }
     }
 

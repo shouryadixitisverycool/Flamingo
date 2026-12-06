@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -37,14 +38,16 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.launch
 import yos.music.player.code.AnimatedArtworkLibrary
+import yos.music.player.code.AnimatedArtworkSource
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
-import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -96,23 +99,28 @@ fun AnimatedAlbumCoverPlayback(
 )
 {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentMusic = music()
     val isActive = active()
     val animatedAlbumCovers = SettingsLibrary.AnimatedAlbumCovers
     val animatedAlbumCoversUseApi = SettingsLibrary.AnimatedAlbumCoversUseApi
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
+    val animatedAlbumCoverQuality = SettingsLibrary.AnimatedAlbumCoverQuality
+    val streamOnly = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb <= 0
     // A change to any of these makes the running video wrong, so it stops at once.
     val resetKeys = arrayOf(
         currentMusic?.album, currentMusic?.albumArtists ?: currentMusic?.artists, isActive, allowTall,
-        animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist
+        animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist,
+        animatedAlbumCoverQuality, streamOnly
     )
+    var streamRetryCount by remember(*resetKeys) { mutableIntStateOf(0) }
     var animatedArtwork by remember(*resetKeys) {
         mutableStateOf<AnimatedArtworkLibrary.AnimatedArtwork?>(null)
     }
 
     // The next track on the same album keeps the running video while the lookup reruns. The
-    // lookup almost always finds the same file, so the video plays on instead of restarting.
-    LaunchedEffect(currentMusic?.uri, *resetKeys)
+    // lookup almost always finds the same source, so the video plays on instead of restarting.
+    LaunchedEffect(currentMusic?.uri, *resetKeys, streamRetryCount)
     {
         animatedArtwork = if (!isActive || currentMusic == null)
         {
@@ -126,18 +134,34 @@ fun AnimatedAlbumCoverPlayback(
 
     val artwork = animatedArtwork
     val tallArtworkFile = artwork?.tall?.takeIf { allowTall }
-    val artworkFile: File? = tallArtworkFile ?: artwork?.square
-    val artworkIsTall = artworkFile != null && artworkFile == tallArtworkFile
+    val artworkSource: AnimatedArtworkSource? = tallArtworkFile?.let { AnimatedArtworkSource.LocalFile(it) } ?: artwork?.square
+    val artworkIsTall = tallArtworkFile != null
 
-    DisposableEffect(artworkFile)
+    // Read play state in a flow and callbacks, not in composition, so play/pause doesn't recompose callers.
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+
+    DisposableEffect(artworkSource, artworkIsTall, streamRetryCount)
     {
-        if (artworkFile == null)
+        if (artworkSource == null)
         {
             state.player = null
             state.videoPrepared = false
             state.videoAspectRatio = 0f
             state.isTall = false
             return@DisposableEffect onDispose {}
+        }
+
+        val mediaItem = when (artworkSource)
+        {
+            is AnimatedArtworkSource.LocalFile -> MediaItem.fromUri(Uri.fromFile(artworkSource.file))
+            is AnimatedArtworkSource.Stream -> {
+                val builder = MediaItem.Builder().setUri(artworkSource.url)
+                if (artworkSource.isHls)
+                {
+                    builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                builder.build()
+            }
         }
 
         val player = ExoPlayer.Builder(context.applicationContext).build().apply {
@@ -147,20 +171,24 @@ fun AnimatedAlbumCoverPlayback(
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()
             repeatMode = Player.REPEAT_MODE_ONE
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(artworkFile)))
+            setMediaItem(mediaItem)
             prepare()
         }
 
+        var disposed = false
         val listener = object : Player.Listener
         {
             override fun onRenderedFirstFrame()
             {
-                state.videoPrepared = true
+                if (!disposed && state.player === player)
+                {
+                    state.videoPrepared = true
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize)
             {
-                if (videoSize.width > 0 && videoSize.height > 0)
+                if (!disposed && state.player === player && videoSize.width > 0 && videoSize.height > 0)
                 {
                     state.videoAspectRatio = videoSize.height / (videoSize.width * videoSize.pixelWidthHeightRatio)
                 }
@@ -168,7 +196,35 @@ fun AnimatedAlbumCoverPlayback(
 
             override fun onPlayerError(error: PlaybackException)
             {
+                if (disposed || state.player !== player) {return}
                 state.videoPrepared = false
+                if (artworkSource is AnimatedArtworkSource.Stream)
+                {
+                    val invalidateJob = AnimatedArtworkLibrary.invalidateCachedStreamUrlAsync(
+                        context.applicationContext,
+                        artworkSource.cacheKey
+                    )
+                    if (streamRetryCount < 1)
+                    {
+                        scope.launch {
+                            invalidateJob.join()
+                            if (!disposed && streamRetryCount < 1)
+                            {
+                                animatedArtwork = null
+                                streamRetryCount++
+                            }
+                        }
+                    }
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int)
+            {
+                if (!disposed && state.player === player && playbackState == Player.STATE_ENDED && currentIsPlaying())
+                {
+                    player.seekTo(0L)
+                    player.play()
+                }
             }
         }
 
@@ -179,6 +235,7 @@ fun AnimatedAlbumCoverPlayback(
         state.player = player
 
         onDispose {
+            disposed = true
             if (state.player === player)
             {
                 state.player = null
@@ -190,8 +247,6 @@ fun AnimatedAlbumCoverPlayback(
         }
     }
 
-    // Read play state in a flow, not in composition, so play/pause doesn't recompose callers.
-    val currentIsPlaying by rememberUpdatedState(isPlaying)
     LaunchedEffect(state.player)
     {
         val player = state.player ?: return@LaunchedEffect

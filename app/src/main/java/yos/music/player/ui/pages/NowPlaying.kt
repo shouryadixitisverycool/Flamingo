@@ -313,16 +313,18 @@ fun NowPlaying(
         // Only read inside lambdas below. Reading playback/page state here would recompose the
         // whole Now Playing tree on every play/pause, track change and page switch.
         val lifecycleState = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-        val animatedAlbumCoverActive = {
-            nowPageLambda() == Album &&
-                showNowPlaying() &&
-                lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
-        }
         // In portrait, animated covers play full width with a faded bottom edge. In landscape,
         // on any screen size, they stay inside the square cover card: a full-width video there
         // would be cropped to a thin strip.
         val configuration = LocalConfiguration.current
-        val fullBleedAnimatedCover = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val isLargeLandscapeLayout = isLargeLandscape()
+        val fullBleedAnimatedCover = !isLargeLandscapeLayout && configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val animatedAlbumCoverActive = {
+            // In LargeLandscapeNowPlaying the cover stays on screen on every page.
+            (isLargeLandscapeLayout || nowPageLambda() == Album) &&
+                showNowPlaying() &&
+                lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+        }
         val animatedAlbumCoverState = rememberAnimatedAlbumCoverState()
 
         YosWrapper {
@@ -501,7 +503,7 @@ fun NowPlaying(
                     })
             }
 
-            if (isLargeLandscape()) {
+            if (isLargeLandscapeLayout) {
                 YosWrapper {
                     NowPlayingHandle()
                 }
@@ -511,12 +513,9 @@ fun NowPlaying(
                         Album(
                             modifier = Modifier,
                             music = { thisMusicPlaying.value },
-                            // The cover stays on screen on every page here.
-                            animatedAlbumCoverActive = {
-                                showNowPlaying() &&
-                                    lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
-                            },
-                            isPlaying = isPlayingStatusLambda
+                            isPlaying = isPlayingStatusLambda,
+                            animatedAlbumCoverState = animatedAlbumCoverState,
+                            fullBleedAnimatedCover = false
                         )
                     },
                     titleRow = {
