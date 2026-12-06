@@ -12,11 +12,13 @@ import argparse
 import array
 import json
 import math
+import os
 import random
 import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import wave
 import zlib
 from pathlib import Path
@@ -600,24 +602,79 @@ def verify_flac_bitrate(track: dict, out_path: Path) -> None:
         )
 
 
+def expected_output_names(manifest: dict) -> list[str]:
+    """Return every filename expected in the generated output directory."""
+    names: list[str] = []
+    for track in manifest["tracks"]:
+        filename = track["filename"]
+        names.append(filename)
+        if track.get("lyrics") and not track.get("embed_lyrics", True):
+            sidecar = Path(filename).with_suffix(Path(track["lyrics"]).suffix).name
+            names.append(sidecar)
+    return names
+
+
+def check_outputs(manifest: dict, out_dir: Path) -> bool:
+    """Return True if out_dir has .stamp and every expected output file."""
+    if not (out_dir / ".stamp").is_file():
+        return False
+    expected = expected_output_names(manifest)
+    for name in expected:
+        path = out_dir / name
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+    actual = {p.name for p in out_dir.iterdir() if not p.name.startswith(".")}
+    return actual == set(expected)
+
+
+def _cleanup_stale_siblings(out_dir: Path) -> None:
+    """Remove leftover sibling directories from an interrupted atomic swap."""
+    prefixes = (f".{out_dir.name}.new-", f".{out_dir.name}.old-")
+    if not out_dir.parent.exists():
+        return
+    for entry in out_dir.parent.iterdir():
+        if entry.is_dir() and entry.name.startswith(prefixes):
+            shutil.rmtree(entry, ignore_errors=True)
+
+
 def sync_staging_to_out(stage_dir: Path, out_dir: Path) -> None:
-    """Replace out_dir contents with staged files and write a completion stamp."""
+    """Publish staged files to out_dir via an atomic sibling directory swap."""
+    out_dir = out_dir.resolve()
     if out_dir.exists():
+        if not out_dir.is_dir():
+            raise RuntimeError(f"Output path exists and is not a directory: {out_dir}")
         entries = list(out_dir.iterdir())
         if entries and not (out_dir / ".stamp").exists():
             raise RuntimeError(
                 f"Refusing to overwrite non-empty directory without .stamp: {out_dir}"
             )
-    else:
-        out_dir.mkdir(parents=True, exist_ok=True)
-    for existing in out_dir.iterdir():
-        if existing.is_dir():
-            shutil.rmtree(existing)
-        else:
-            existing.unlink()
-    for staged in sorted(stage_dir.iterdir()):
-        shutil.move(str(staged), str(out_dir / staged.name))
-    (out_dir / ".stamp").write_text("ok\n", encoding="utf-8")
+
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    _cleanup_stale_siblings(out_dir)
+
+    new_dir = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.new-", dir=out_dir.parent))
+    backup_dir: Path | None = None
+    try:
+        os.chmod(new_dir, 0o755)
+        for staged in sorted(stage_dir.iterdir()):
+            shutil.move(str(staged), str(new_dir / staged.name))
+        (new_dir / ".stamp").write_text("ok\n", encoding="utf-8")
+
+        if out_dir.exists():
+            backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+            out_dir.rename(backup_dir)
+        try:
+            new_dir.rename(out_dir)
+        except Exception:
+            if backup_dir is not None and backup_dir.exists() and not out_dir.exists():
+                backup_dir.rename(out_dir)
+            raise
+    except Exception:
+        shutil.rmtree(new_dir, ignore_errors=True)
+        raise
+
+    if backup_dir is not None and backup_dir.exists():
+        shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def main() -> int:
@@ -628,14 +685,22 @@ def main() -> int:
         default=DEFAULT_OUT_DIR,
         help=f"Output directory for generated audio files (default: {DEFAULT_OUT_DIR})",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify that --out contains .stamp and all expected generated files, then exit.",
+    )
     args = parser.parse_args()
+
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    out_dir: Path = args.out.resolve()
+
+    if args.check:
+        return 0 if check_outputs(manifest, out_dir) else 1
 
     if not shutil.which("ffmpeg"):
         print("error: ffmpeg is required on PATH", file=sys.stderr)
         return 1
-
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    out_dir: Path = args.out.resolve()
 
     print(f"Generating {manifest['label']} ({len(manifest['tracks'])} tracks) -> {out_dir}")
 

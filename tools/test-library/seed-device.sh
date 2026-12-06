@@ -59,11 +59,19 @@ needs_generate() {
   if [[ -n "$(find "${SCRIPT_DIR}/manifest.json" "${SCRIPT_DIR}/generate.py" "${SCRIPT_DIR}/lyrics" "${SCRIPT_DIR}/covers" -type f -newer "$STAMP_FILE" 2>/dev/null)" ]]; then
     return 0
   fi
+  if ! python3 -B "${SCRIPT_DIR}/generate.py" --out "$OUT_DIR" --check >/dev/null 2>&1; then
+    return 0
+  fi
   return 1
 }
 
 if needs_generate; then
-  python3 "${SCRIPT_DIR}/generate.py" --out "$OUT_DIR"
+  python3 -B "${SCRIPT_DIR}/generate.py" --out "$OUT_DIR"
+fi
+
+if ! python3 -B "${SCRIPT_DIR}/generate.py" --out "$OUT_DIR" --check >/dev/null 2>&1; then
+  echo "error: expected test library outputs are missing in ${OUT_DIR}" >&2
+  exit 1
 fi
 
 echo "Clearing ${DEVICE_DIR} on device..."
