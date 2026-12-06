@@ -48,6 +48,7 @@ import yos.music.player.code.AnimatedArtworkLibrary
 import yos.music.player.code.AnimatedArtworkSource
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
+import yos.music.player.data.libraries.artistsName
 import kotlin.math.roundToInt
 
 /**
@@ -107,20 +108,22 @@ fun AnimatedAlbumCoverPlayback(
     val animatedAlbumCoverBlacklist = SettingsLibrary.AnimatedAlbumCoverBlacklist
     val animatedAlbumCoverQuality = SettingsLibrary.AnimatedAlbumCoverQuality
     val streamOnly = SettingsLibrary.AnimatedAlbumCoverCacheLimitMb <= 0
+    val artistKey = currentMusic?.albumArtists?.trim()?.takeIf { it.isNotEmpty() }
+        ?: currentMusic?.artistsName?.trim()
     // A change to any of these makes the running video wrong, so it stops at once.
     val resetKeys = arrayOf(
-        currentMusic?.album, currentMusic?.albumArtists ?: currentMusic?.artists, isActive, allowTall,
+        currentMusic?.album, artistKey, isActive, allowTall,
         animatedAlbumCovers, animatedAlbumCoversUseApi, animatedAlbumCoverBlacklist,
         animatedAlbumCoverQuality, streamOnly
     )
-    var streamRetryCount by remember(*resetKeys) { mutableIntStateOf(0) }
+    var playbackRetryCount by remember(*resetKeys) { mutableIntStateOf(0) }
     var animatedArtwork by remember(*resetKeys) {
         mutableStateOf<AnimatedArtworkLibrary.AnimatedArtwork?>(null)
     }
 
     // The next track on the same album keeps the running video while the lookup reruns. The
     // lookup almost always finds the same source, so the video plays on instead of restarting.
-    LaunchedEffect(currentMusic?.uri, *resetKeys, streamRetryCount)
+    LaunchedEffect(currentMusic?.uri, *resetKeys, playbackRetryCount)
     {
         animatedArtwork = if (!isActive || currentMusic == null)
         {
@@ -140,7 +143,7 @@ fun AnimatedAlbumCoverPlayback(
     // Read play state in a flow and callbacks, not in composition, so play/pause doesn't recompose callers.
     val currentIsPlaying by rememberUpdatedState(isPlaying)
 
-    DisposableEffect(artworkSource, artworkIsTall, streamRetryCount)
+    DisposableEffect(artworkSource, artworkIsTall, playbackRetryCount)
     {
         if (artworkSource == null)
         {
@@ -172,7 +175,6 @@ fun AnimatedAlbumCoverPlayback(
                 .build()
             repeatMode = Player.REPEAT_MODE_ONE
             setMediaItem(mediaItem)
-            prepare()
         }
 
         var disposed = false
@@ -198,21 +200,29 @@ fun AnimatedAlbumCoverPlayback(
             {
                 if (disposed || state.player !== player) {return}
                 state.videoPrepared = false
-                if (artworkSource is AnimatedArtworkSource.Stream)
+                val appContext = context.applicationContext
+                val invalidateJob = when (artworkSource)
                 {
-                    val invalidateJob = AnimatedArtworkLibrary.invalidateCachedStreamUrlAsync(
-                        context.applicationContext,
-                        artworkSource.cacheKey
-                    )
-                    if (streamRetryCount < 1)
-                    {
-                        scope.launch {
-                            invalidateJob.join()
-                            if (!disposed && streamRetryCount < 1)
-                            {
-                                animatedArtwork = null
-                                streamRetryCount++
-                            }
+                    is AnimatedArtworkSource.Stream ->
+                        AnimatedArtworkLibrary.invalidateCachedStreamUrlAsync(appContext, artworkSource.cacheKey)
+                    is AnimatedArtworkSource.LocalFile ->
+                        if (AnimatedArtworkLibrary.isCachedArtworkFile(appContext, artworkSource.file))
+                        {
+                            AnimatedArtworkLibrary.invalidateCachedArtworkFileAsync(appContext, artworkSource.file)
+                        }
+                        else
+                        {
+                            null
+                        }
+                }
+                if (invalidateJob != null && playbackRetryCount < 1)
+                {
+                    scope.launch {
+                        invalidateJob.join()
+                        if (!disposed && playbackRetryCount < 1)
+                        {
+                            animatedArtwork = null
+                            playbackRetryCount++
                         }
                     }
                 }
@@ -233,6 +243,7 @@ fun AnimatedAlbumCoverPlayback(
         state.videoAspectRatio = 0f
         state.isTall = artworkIsTall
         state.player = player
+        player.prepare()
 
         onDispose {
             disposed = true

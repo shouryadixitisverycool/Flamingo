@@ -85,7 +85,6 @@ object AnimatedArtworkLibrary
     private val bandwidthRegex = Regex("(?:^|[,:\\s])BANDWIDTH=(\\d+)")
     private val averageBandwidthRegex = Regex("(?:^|[,:\\s])AVERAGE-BANDWIDTH=(\\d+)")
     private val codecsRegex = Regex("CODECS=\"([^\"]+)\"")
-    private val hevcNonMainProfileRegex = Regex("(?:hvc1|hev1)\\.(?!1(?:\\.|\\b))\\d+", RegexOption.IGNORE_CASE)
     private val videoRangeRegex = Regex("(?:^|[,:\\s])VIDEO-RANGE=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
     private val invalidFileNameCharacters = Regex("[\\\\/:*?\"<>|]")
     // Marks stay: Devanagari, Thai, Arabic and Hebrew write vowels as combining marks, so
@@ -98,14 +97,13 @@ object AnimatedArtworkLibrary
     private val urlCacheMutex = Mutex()
     private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initialTrimDone = AtomicBoolean(false)
-    private val hevcDimensionSupportCache = ConcurrentHashMap<Int, Boolean>()
+    private val hevcDimensionSupportCache = ConcurrentHashMap<Pair<Int, Boolean>, Boolean>()
     private var urlCacheLoaded = false
     private val urlCache = LinkedHashMap<String, CachedStreamEntry>()
 
     private fun deviceSupportsHevc(maxDimension: Int, main10: Boolean = false): Boolean
     {
-        val cacheKey = if (main10) -maxDimension else maxDimension
-        return hevcDimensionSupportCache.getOrPut(cacheKey) {
+        return hevcDimensionSupportCache.getOrPut(maxDimension to main10) {
             val requiredProfile = if (main10)
             {
                 MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
@@ -137,16 +135,27 @@ object AnimatedArtworkLibrary
         }
     }
 
+    private enum class HevcProfile
+    {
+        NONE,
+        MAIN,
+        MAIN_10,
+        UNSUPPORTED
+    }
+
     private data class StreamVariant(
         val url: String,
         val isAvc: Boolean,
-        val isHevc: Boolean,
-        val isHevc10Bit: Boolean,
+        val hevcProfile: HevcProfile,
         val isHdr: Boolean,
         val maxDimension: Int,
         val pixelCount: Int,
         val bandwidth: Long
     )
+    {
+        val isHevc: Boolean
+            get() = hevcProfile == HevcProfile.MAIN || hevcProfile == HevcProfile.MAIN_10
+    }
 
     internal data class CachedStreamEntry(
         val url: String,
@@ -194,7 +203,14 @@ object AnimatedArtworkLibrary
         val albumName = music.album?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
         val localCandidates = localArtworkCandidates(music, albumName)
         val localSquareFile = localCandidates.square.firstOrNull { isPlayableVideoFile(it) }
-        val localTallFile = localCandidates.tall.firstOrNull { isPlayableVideoFile(it) }
+        val localTallFile = if (preferTall)
+        {
+            localCandidates.tall.firstOrNull { isPlayableVideoFile(it) }
+        }
+        else
+        {
+            null
+        }
 
         combineArtworkSources(
             localSquareFile = localSquareFile,
@@ -331,6 +347,36 @@ object AnimatedArtworkLibrary
                 if (urlCache.remove(cacheKey) != null)
                 {
                     writeUrlCacheFile(urlCacheFile(appContext), urlCache)
+                }
+            }
+        }
+    }
+
+    fun isCachedArtworkFile(context: Context, file: File): Boolean
+    {
+        return isFileInDirectory(file, cacheDirectory(context.applicationContext))
+    }
+
+    internal fun isFileInDirectory(file: File, directory: File): Boolean
+    {
+        val canonicalParent = runCatching { file.canonicalFile.parentFile }.getOrNull() ?: return false
+        val canonicalDir = runCatching { directory.canonicalFile }.getOrNull() ?: return false
+        return canonicalParent == canonicalDir
+    }
+
+    fun invalidateCachedArtworkFileAsync(context: Context, file: File): Job
+    {
+        val appContext = context.applicationContext
+        return libraryScope.launch {
+            val cacheDir = cacheDirectory(appContext)
+            if (!isFileInDirectory(file, cacheDir)) {return@launch}
+            val artworkMutex = artworkMutexes.getOrPut(file.absolutePath) { Mutex() }
+            artworkMutex.withLock {
+                cacheEvictionMutex.withLock {
+                    if (isFileInDirectory(file, cacheDir) && isCachedVideoFile(file))
+                    {
+                        file.delete()
+                    }
                 }
             }
         }
@@ -792,10 +838,51 @@ object AnimatedArtworkLibrary
         masterPlaylistUrl: String,
         quality: AnimatedArtworkQuality = AnimatedArtworkQuality.MEDIUM,
         preferHevc: Boolean = deviceSupportsHevc(quality.maxDimension, main10 = false),
-        preferHevc10Bit: Boolean = preferHevc
+        preferHevc10Bit: Boolean = preferHevc && deviceSupportsHevc(quality.maxDimension, main10 = true)
     ): String?
     {
         return pickBestStreamVariant(masterPlaylistText, masterPlaylistUrl, quality, preferHevc, preferHevc10Bit)?.url
+    }
+
+    private fun parseHevcProfile(codecs: String): HevcProfile
+    {
+        val hevcTokens = codecs
+            .split(',')
+            .map { it.trim() }
+            .filter { token ->
+                token.equals("hvc1", ignoreCase = true) ||
+                    token.equals("hev1", ignoreCase = true) ||
+                    token.startsWith("hvc1.", ignoreCase = true) ||
+                    token.startsWith("hev1.", ignoreCase = true)
+            }
+        if (hevcTokens.isEmpty()) {return HevcProfile.NONE}
+
+        var sawMain = false
+        var sawMain10 = false
+        for (token in hevcTokens)
+        {
+            val profileSegment = if ('.' in token)
+            {
+                token.substringAfter('.').substringBefore('.')
+            }
+            else
+            {
+                null
+            }
+            when (profileSegment)
+            {
+                null, "1" -> sawMain = true
+                "2" -> sawMain10 = true
+                else -> return HevcProfile.UNSUPPORTED
+            }
+        }
+
+        return when
+        {
+            sawMain10 -> HevcProfile.MAIN_10
+            sawMain -> HevcProfile.MAIN
+            else -> HevcProfile.UNSUPPORTED
+        }
     }
 
     private fun pickBestStreamVariant(
@@ -828,15 +915,13 @@ object AnimatedArtworkLibrary
                 videoRange.equals("HLG", ignoreCase = true) ||
                 codecs.contains("dvh1", ignoreCase = true) ||
                 codecs.contains("dvhe", ignoreCase = true)
-            val isHevc = codecs.contains("hvc1", ignoreCase = true) || codecs.contains("hev1", ignoreCase = true)
-            val isHevc10Bit = isHevc && hevcNonMainProfileRegex.containsMatchIn(codecs)
+            val hevcProfile = parseHevcProfile(codecs)
             val isAvc = codecs.contains("avc1", ignoreCase = true)
 
             streamVariants += StreamVariant(
                 url = absoluteUrl(masterPlaylistUrl, streamPath),
                 isAvc = isAvc,
-                isHevc = isHevc,
-                isHevc10Bit = isHevc10Bit,
+                hevcProfile = hevcProfile,
                 isHdr = isHdr,
                 maxDimension = maxDimension,
                 pixelCount = pixelCount,
@@ -850,11 +935,12 @@ object AnimatedArtworkLibrary
         if (sdrVariants.isEmpty()) {return null}
 
         val compatibleVariants = sdrVariants.filter { variant ->
-            when
+            when (variant.hevcProfile)
             {
-                variant.isHevc10Bit -> preferHevc && preferHevc10Bit
-                variant.isHevc -> preferHevc
-                else -> true
+                HevcProfile.NONE -> true
+                HevcProfile.MAIN -> preferHevc
+                HevcProfile.MAIN_10 -> preferHevc && preferHevc10Bit
+                HevcProfile.UNSUPPORTED -> false
             }
         }
         if (compatibleVariants.isEmpty()) {return null}

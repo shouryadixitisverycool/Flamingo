@@ -201,19 +201,91 @@ class AnimatedArtworkLibraryTest
             #EXTM3U
             #EXT-X-STREAM-INF:CODECS="hvc1.2.20000000.L123.B0",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1500000
             hvc10-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="hev1.2.4.L120.90",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1400000
+            hev10-720.m3u8
             #EXT-X-STREAM-INF:CODECS="avc1.64001f",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=2100000
             avc-720.m3u8
         """.trimIndent()
 
-        val streamUrl = AnimatedArtworkLibrary.pickBestStreamUrl(
-            masterPlaylist,
-            "https://example.com/artwork/master.m3u8",
-            quality = AnimatedArtworkQuality.MEDIUM,
-            preferHevc = true,
-            preferHevc10Bit = false
+        assertEquals(
+            "https://example.com/artwork/avc-720.m3u8",
+            AnimatedArtworkLibrary.pickBestStreamUrl(
+                masterPlaylist,
+                "https://example.com/artwork/master.m3u8",
+                quality = AnimatedArtworkQuality.MEDIUM,
+                preferHevc = true,
+                preferHevc10Bit = false
+            )
         )
+        assertEquals(
+            "https://example.com/artwork/hev10-720.m3u8",
+            AnimatedArtworkLibrary.pickBestStreamUrl(
+                masterPlaylist,
+                "https://example.com/artwork/master.m3u8",
+                quality = AnimatedArtworkQuality.MEDIUM,
+                preferHevc = true,
+                preferHevc10Bit = true
+            )
+        )
+    }
 
-        assertEquals("https://example.com/artwork/avc-720.m3u8", streamUrl)
+    @Test
+    fun pickBestStreamUrl_keepsHevcMain8BitAndRejectsUnsupportedHevcProfiles()
+    {
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:CODECS="hvc1.4.10.L120.90",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1200000
+            hvc-rext-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="hvc1.2.20000000.L123.B0",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1500000
+            hvc10-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="hvc1.1.6.L93.B0",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1800000
+            hvc8-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="avc1.64001f",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=2100000
+            avc-720.m3u8
+        """.trimIndent()
+
+        assertEquals(
+            "https://example.com/artwork/hvc8-720.m3u8",
+            AnimatedArtworkLibrary.pickBestStreamUrl(
+                masterPlaylist,
+                "https://example.com/artwork/master.m3u8",
+                quality = AnimatedArtworkQuality.MEDIUM,
+                preferHevc = true,
+                preferHevc10Bit = false
+            )
+        )
+        assertEquals(
+            "https://example.com/artwork/hvc10-720.m3u8",
+            AnimatedArtworkLibrary.pickBestStreamUrl(
+                masterPlaylist,
+                "https://example.com/artwork/master.m3u8",
+                quality = AnimatedArtworkQuality.MEDIUM,
+                preferHevc = true,
+                preferHevc10Bit = true
+            )
+        )
+    }
+
+    @Test
+    fun pickBestStreamUrl_returnsNullWhenOnlyUnsupported10BitHevcAndHdrExist()
+    {
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:CODECS="hvc1.2.20000000.L123.B0",VIDEO-RANGE=SDR,RESOLUTION=720x720,BANDWIDTH=1500000
+            hvc10-720.m3u8
+            #EXT-X-STREAM-INF:CODECS="dvh1.05.03",RESOLUTION=720x720,BANDWIDTH=1200000
+            dv-720.m3u8
+        """.trimIndent()
+
+        assertNull(
+            AnimatedArtworkLibrary.pickBestStreamUrl(
+                masterPlaylist,
+                "https://example.com/artwork/master.m3u8",
+                quality = AnimatedArtworkQuality.MEDIUM,
+                preferHevc = true,
+                preferHevc10Bit = false
+            )
+        )
     }
 
     @Test
@@ -545,6 +617,91 @@ class AnimatedArtworkLibraryTest
             ),
             result
         )
+    }
+
+    @Test
+    fun combineArtworkSources_keepsBothSquareAndTallInSameFolderAndSkipsRemote() = runBlocking {
+        val library = temporaryFolder.newFolder("music_same_folder")
+        val square = library.touch("anim/Album.mp4")
+        val tall = library.touch("anim/Album.tall.mp4")
+        var remoteCalled = false
+
+        val result = AnimatedArtworkLibrary.combineArtworkSources(
+            localSquareFile = square,
+            localTallFile = tall,
+            preferTall = true
+        ) {
+            remoteCalled = true
+            null
+        }
+
+        assertFalse(remoteCalled)
+        assertEquals(
+            AnimatedArtworkLibrary.AnimatedArtwork(
+                square = AnimatedArtworkSource.LocalFile(square),
+                tall = tall
+            ),
+            result
+        )
+    }
+
+    @Test
+    fun combineArtworkSources_callsRemoteWhenPreferTallAndNoLocalFilesExist() = runBlocking {
+        val stream = AnimatedArtworkSource.Stream("https://example.com/stream.m3u8", isHls = true, cacheKey = "k")
+
+        assertEquals(
+            AnimatedArtworkLibrary.AnimatedArtwork(square = stream, tall = null),
+            AnimatedArtworkLibrary.combineArtworkSources(null, null, preferTall = true) { stream }
+        )
+        assertNull(
+            AnimatedArtworkLibrary.combineArtworkSources(null, null, preferTall = true) { null }
+        )
+    }
+
+    @Test
+    fun matchingArtworkFiles_acceptsUppercaseMovRejectsMkvAndMatchesLooseTall()
+    {
+        val directory = temporaryFolder.newFolder("anim_extensions")
+        val movSquare = directory.touch("Sunset Drive Vol. 1.MOV")
+        val looseTall = directory.touch("Sunset Drive_ Vol. 1.tall.m4v")
+        directory.touch("Sunset Drive Vol. 1.mkv")
+        val files = directory.listFiles()!!.toList()
+
+        assertEquals(
+            listOf(movSquare),
+            AnimatedArtworkLibrary.matchingArtworkFiles(files, "Sunset Drive: Vol. 1", tall = false)
+        )
+        assertEquals(
+            listOf(looseTall),
+            AnimatedArtworkLibrary.matchingArtworkFiles(files, "Sunset Drive: Vol. 1", tall = true)
+        )
+    }
+
+    @Test
+    fun findLocalArtworkCandidates_prefersNearerLooseMatchOverFartherExactMatch()
+    {
+        val library = temporaryFolder.newFolder("music_nearer_loose")
+        val songDirectory = File(library, "Artist/Album").apply { mkdirs() }
+        val libraryExact = library.touch("anim/Sunset Drive_ Vol. 1.mp4")
+        val albumLoose = songDirectory.touch("anim/Sunset Drive Vol 1.mp4")
+
+        val candidates = AnimatedArtworkLibrary.findLocalArtworkCandidates(songDirectory, "Sunset Drive: Vol. 1")
+
+        assertEquals(listOf(albumLoose, libraryExact), candidates.square)
+    }
+
+    @Test
+    fun isFileInDirectory_distinguishesCacheFilesFromLocalMusicFiles()
+    {
+        val cacheDir = temporaryFolder.newFolder("cache", "animated_artwork")
+        val musicAnimDir = temporaryFolder.newFolder("music", "anim")
+        val cachedFile = cacheDir.touch("abc_medium.mp4")
+        val localFile = musicAnimDir.touch("Album.mp4")
+        val traversal = File(cacheDir, "../anim/Album.mp4")
+
+        assertTrue(AnimatedArtworkLibrary.isFileInDirectory(cachedFile, cacheDir))
+        assertFalse(AnimatedArtworkLibrary.isFileInDirectory(localFile, cacheDir))
+        assertFalse(AnimatedArtworkLibrary.isFileInDirectory(traversal, cacheDir))
     }
 
     @Test
