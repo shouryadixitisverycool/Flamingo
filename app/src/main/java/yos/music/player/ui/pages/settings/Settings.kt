@@ -149,13 +149,22 @@ fun Settings(navController: NavController) =
                             )
                             Divider()
 
-                                                        LabelItem(
+                            SwitchItem(
                                 title = stringResource(id = R.string.settings_audio_output_mode),
-                                desc = stringResource(id = R.string.settings_audio_output_mode_desc)
-                            ) {
+                                // desc = stringResource(id = R.string.settings_audio_output_mode_desc),
+                                enabled = true,
+                                onClick = {
+                                    SettingsLibrary.AudioOutputMode = when (SettingsLibrary.AudioOutputMode) {
+                                        1 -> stringResource(id = R.string.settings_audio_output_mode_normal
+                                        2 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_native
+                                        3 -> stringResource(id = R.string.settings_audio_output_mode_bit_perfect_usb)
+                                    }
+                                },
+                                checkedLambda = { SettingsLibrary.AudioOutputMode }
+                            )
+                        }
                                 navController.toUI(UI.Settings.ExoplayerSetting)
                             }
-
                             Divider()
                             SwitchItem(
                                 title = stringResource(id = R.string.settings_audio_fade_in_out),
