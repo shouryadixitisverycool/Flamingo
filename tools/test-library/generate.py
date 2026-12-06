@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import array
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -22,6 +23,11 @@ import uuid
 import wave
 import zlib
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 
 ROOT_DIR = Path(__file__).resolve().parent
 MANIFEST_PATH = ROOT_DIR / "manifest.json"
@@ -627,6 +633,33 @@ def check_outputs(manifest: dict, out_dir: Path) -> bool:
     return actual == set(expected)
 
 
+def _check_safe_to_replace(out_dir: Path) -> None:
+    """Reject replacing a non-directory or a non-empty directory that lacks .stamp."""
+    if not out_dir.exists():
+        return
+    if not out_dir.is_dir():
+        raise RuntimeError(f"Output path exists and is not a directory: {out_dir}")
+    entries = list(out_dir.iterdir())
+    if entries and not (out_dir / ".stamp").exists():
+        raise RuntimeError(
+            f"Refusing to overwrite non-empty directory without .stamp: {out_dir}"
+        )
+
+
+@contextmanager
+def _publish_lock(out_dir: Path):
+    """Serialize publishing to out_dir across parallel runs."""
+    lock_path = out_dir.parent / f".{out_dir.name}.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        if fcntl is not None:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def _cleanup_stale_siblings(out_dir: Path) -> None:
     """Remove leftover sibling directories from an interrupted atomic swap."""
     prefixes = (f".{out_dir.name}.new-", f".{out_dir.name}.old-")
@@ -638,43 +671,38 @@ def _cleanup_stale_siblings(out_dir: Path) -> None:
 
 
 def sync_staging_to_out(stage_dir: Path, out_dir: Path) -> None:
-    """Publish staged files to out_dir via an atomic sibling directory swap."""
+    """Publish staged files to out_dir via a locked, atomic sibling swap."""
     out_dir = out_dir.resolve()
-    if out_dir.exists():
-        if not out_dir.is_dir():
-            raise RuntimeError(f"Output path exists and is not a directory: {out_dir}")
-        entries = list(out_dir.iterdir())
-        if entries and not (out_dir / ".stamp").exists():
-            raise RuntimeError(
-                f"Refusing to overwrite non-empty directory without .stamp: {out_dir}"
-            )
+    _check_safe_to_replace(out_dir)
 
     out_dir.parent.mkdir(parents=True, exist_ok=True)
-    _cleanup_stale_siblings(out_dir)
+    with _publish_lock(out_dir):
+        _check_safe_to_replace(out_dir)
+        _cleanup_stale_siblings(out_dir)
 
-    new_dir = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.new-", dir=out_dir.parent))
-    backup_dir: Path | None = None
-    try:
-        os.chmod(new_dir, 0o755)
-        for staged in sorted(stage_dir.iterdir()):
-            shutil.move(str(staged), str(new_dir / staged.name))
-        (new_dir / ".stamp").write_text("ok\n", encoding="utf-8")
-
-        if out_dir.exists():
-            backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-            out_dir.rename(backup_dir)
+        new_dir = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.new-", dir=out_dir.parent))
+        backup_dir: Path | None = None
         try:
-            new_dir.rename(out_dir)
-        except Exception:
-            if backup_dir is not None and backup_dir.exists() and not out_dir.exists():
-                backup_dir.rename(out_dir)
-            raise
-    except Exception:
-        shutil.rmtree(new_dir, ignore_errors=True)
-        raise
+            os.chmod(new_dir, 0o755)
+            for staged in sorted(stage_dir.iterdir()):
+                shutil.move(str(staged), str(new_dir / staged.name))
+            (new_dir / ".stamp").write_text("ok\n", encoding="utf-8")
 
-    if backup_dir is not None and backup_dir.exists():
-        shutil.rmtree(backup_dir, ignore_errors=True)
+            if out_dir.exists():
+                backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+                out_dir.rename(backup_dir)
+            try:
+                new_dir.rename(out_dir)
+            except Exception:
+                if backup_dir is not None and backup_dir.exists() and not out_dir.exists():
+                    backup_dir.rename(out_dir)
+                raise
+        except Exception:
+            shutil.rmtree(new_dir, ignore_errors=True)
+            raise
+
+        if backup_dir is not None and backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def main() -> int:
